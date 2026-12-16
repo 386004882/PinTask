@@ -1,0 +1,106 @@
+:root { color-scheme: light; background: transparent;
+  --pin-label-color: #fff; --pin-label-shadow: 0 0 2px #181818, 0 1px 3px #181818, 0 0 1px #181818;
+  --pin-focus-color: #16978a; --pin-muted-corner: rgb(97 104 104 / 75%); --pin-thumbnail-frame: #343838; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; padding: var(--pin-effect-inset, 0px);
+  display: flex; flex-direction: column; overflow: hidden; user-select: none;
+  font: 13px/1.35 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; background: transparent;
+  color: var(--pin-label-color); }
+#pin-title { position: relative; flex: 0 0 22px; min-width: 0; min-height: 0; display: flex;
+  justify-content: center; align-items: flex-start; padding: 3px 6px 0; background: transparent;
+  font-size: 12px; touch-action: none; }
+.pin-caption-sample, #pin-title-text { font-size: 12px; font-weight: 400; line-height: 16px; }
+.pin-caption-sample { position: absolute; top: 0; left: 0; width: max-content; visibility: hidden; pointer-events: none; }
+.pin-caption-sample { white-space: nowrap; }
+#pin-title-text { flex: none; margin: 0; color: #000; white-space: nowrap;
+  -webkit-text-stroke: 1.6px #fff; paint-order: stroke fill; }
+body[data-collapsed] #pin-title { flex: 1; align-items: center; padding-block-start: 0; writing-mode: horizontal-tb; }
+body[data-collapsed] #pin-title[data-untitled] {
+  box-shadow: inset 0 0 5px rgb(20 20 20 / 32%); }
+#pin-title-input { width: 100%; min-width: 0; height: 18px; padding: 0 3px; border: 0;
+  border-radius: 2px; background: rgb(20 20 20 / 70%); color: inherit; font: inherit; user-select: text; }
+#pin-title-input:focus-visible { outline: 1px solid #fff; outline-offset: -1px; }
+#pin-title-error { position: absolute; inset: auto 4px 100%; width: fit-content; max-width: calc(100% - 8px);
+  margin: 0 auto; padding: 2px 4px; border-radius: 3px; background: rgb(20 20 20 / 80%);
+  overflow-wrap: anywhere; pointer-events: none; }
+#toolbar { flex: 0 0 32px; padding: 3px 6px; display: flex; align-items: center; justify-content: space-between;
+  background: transparent; text-shadow: var(--pin-label-shadow); }
+#toolbar, main { margin-left: var(--pin-image-left, 0px); margin-right: var(--pin-image-right, 0px); }
+nav { display: flex; gap: 3px; }
+button { height: 24px; min-width: 26px; padding: 0 4px; border: 1px solid transparent; background: transparent;
+  color: inherit; border-radius: 4px; font: inherit; text-shadow: inherit; cursor: pointer; }
+button:hover { background: rgb(20 20 20 / 22%); }
+button:active { background: rgb(20 20 20 / 38%); }
+button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+#zoom { font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body[data-thumbnail] #toolbar { padding-inline: 4px; }
+main { flex: 1; min-height: 0; position: relative; overflow: visible; touch-action: none;
+  background: transparent; outline: none; }
+.dragging, main.panning { cursor: grabbing; }
+main.selecting { cursor: crosshair; }
+#pin-viewport { position: absolute; pointer-events: none; --pin-grip-band: 6px;
+  box-shadow: var(--pin-focus-shadow, 0 0 transparent), var(--pin-ordinary-shadow, 0 0 transparent); }
+body[data-shadow] #pin-viewport {
+  --pin-ordinary-shadow: 0 calc(var(--pin-effect-inset) * .15) calc(var(--pin-effect-inset) * .45) rgb(20 20 20 / 30%);
+}
+body[data-active] #pin-viewport {
+  --pin-focus-shadow: 0 0 calc(var(--pin-effect-inset) * .6) rgb(173 236 191 / 55%);
+}
+#pin-crop { position: absolute; inset: 0; overflow: hidden; }
+#pin-viewport::after { content: ''; position: absolute; inset: 0; }
+body[data-thumbnail] #pin-viewport { --pin-grip-band: 12px; }
+body[data-thumbnail] #pin-viewport::after { border: var(--pin-border-width) dashed var(--pin-thumbnail-frame); }
+body[data-active]:not([data-thumbnail]) #pin-viewport::after {
+  border: var(--pin-border-width) solid rgb(22 151 138 / 60%);
+}
+#pin-corners { position: absolute; inset: 0; z-index: 1; color: var(--pin-muted-corner); }
+body[data-active] #pin-corners { color: var(--pin-focus-color); }
+#pin-corners > i { position: absolute; width: min(8px, 40%); height: min(8px, 40%); }
+#pin-corners > i::before { content: ''; position: absolute; inset: 0;
+  border: var(--pin-corner-stroke, var(--pin-border-width)) solid currentColor; }
+#pin-corners > :nth-child(1) { top: 0; left: 0; }
+#pin-corners > :nth-child(2) { top: 0; right: 0; }
+#pin-corners > :nth-child(3) { bottom: 0; left: 0; }
+#pin-corners > :nth-child(4) { bottom: 0; right: 0; }
+#pin-corners > :nth-child(1)::before { border-right: 0; border-bottom: 0; }
+#pin-corners > :nth-child(2)::before { border-left: 0; border-bottom: 0; }
+#pin-corners > :nth-child(3)::before { border-right: 0; border-top: 0; }
+#pin-corners > :nth-child(4)::before { border-left: 0; border-top: 0; }
+/* Corner marks are smaller than the hit targets; the dashed outline still uses the configured width. */
+body[data-thumbnail] #pin-corners > i { width: min(8px, 20%); height: min(8px, 20%);
+  --pin-corner-stroke: min(var(--pin-border-width), 2px); }
+body[data-thumbnail] #pin-corners > i::before { color: rgb(227 234 231 / 82%); }
+body[data-thumbnail][data-active] #pin-corners > i::before { color: #c1e6cd; }
+/* Match native edge bands on the fitted image, leaving its center free to move the window. */
+#pin-grips { position: absolute; inset: 0; z-index: 2; display: grid;
+  grid-template: min(var(--pin-grip-band), 25%) 1fr min(var(--pin-grip-band), 25%) /
+                  min(var(--pin-grip-band), 25%) 1fr min(var(--pin-grip-band), 25%); }
+body[data-thumbnail] #pin-grips > i, body[data-image-resize] #pin-grips > i { pointer-events: auto; }
+#pin-grips > :nth-child(5) { grid-column: 3; }
+[data-pin-resize="nwse"] { cursor: nwse-resize; }
+[data-pin-resize="nesw"] { cursor: nesw-resize; }
+[data-pin-resize="ns"] { cursor: ns-resize; }
+[data-pin-resize="ew"] { cursor: ew-resize; }
+main:is([data-pin-resize], .panning, .selecting, .dragging) #pin-grips > i { cursor: inherit; }
+/* Keep the arrow hit targets inside the grips and leave the middle free for image gestures. */
+#pin-images { position: absolute; z-index: 3; justify-content: space-between; align-items: center;
+  inset: min(var(--pin-grip-band), 25%); gap: 0; pointer-events: none; }
+#pin-images button { display: flex; justify-content: center; align-items: center;
+  inline-size: min(28px, 30%); block-size: min(32px, 100%);
+  min-width: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  pointer-events: auto; overflow: hidden; }
+#pin-images button:disabled { opacity: .48; pointer-events: none; }
+#pin-images svg { inline-size: 16px; block-size: 16px; max-inline-size: 100%; max-block-size: 100%; pointer-events: none;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  opacity: .85; filter: drop-shadow(0 0 1px #181818) drop-shadow(0 1px 1px #181818); }
+#pin-images button:is(:hover, :focus-visible) svg { opacity: 1; }
+#pin-images button:focus-visible svg { stroke-width: 2.8; }
+#pin-wheel-zoom { position: absolute; z-index: 3; top: 4px; left: 4px; max-width: calc(100% - 8px);
+  padding: 1px 5px; border-radius: 4px; background: rgb(20 20 20 / 68%); color: #fff;
+  font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+#pin-image, #pin-selection { position: absolute; display: block; }
+#pin-selection { border: var(--pin-border-width) solid #fff; box-shadow: inset 0 0 0 1px #222; background: rgb(255 255 255 / 12%); }
+#pin-error { position: absolute; inset: 0 0 auto; margin: 0; padding: 8px; text-shadow: var(--pin-label-shadow);
+  text-wrap: pretty; pointer-events: none; }

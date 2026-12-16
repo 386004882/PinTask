@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+*.sqlite
+*.sqlite-*
+inbox.js
+inbox.js.LEGAL.txt
+*-LICENSE.txt

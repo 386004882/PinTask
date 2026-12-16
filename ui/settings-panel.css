@@ -1,0 +1,99 @@
+.settings-scroll {
+  --settings-width: 800px;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
+.settings-scroll-body {
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  padding-inline: max(var(--detail-pad), calc((100% - var(--settings-width)) / 2 + var(--detail-pad)));
+  overflow: auto;
+}
+
+.settings-apply-bar {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.settings-apply-content {
+  display: grid;
+  gap: 8px;
+  max-width: var(--settings-width);
+  margin-inline: auto;
+  padding: 8px var(--detail-pad);
+}
+
+.settings-panel .settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block: 16px 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.settings-tabs > button {
+  flex: 1 1 max-content;
+  padding: 6px 12px;
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+
+.settings-tabs > button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+  font-weight: 600;
+}
+
+.settings-panel > [role="tabpanel"]:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.settings-panel > [role="tabpanel"] section {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.settings-panel .shortcut-label {
+  display: block;
+  font-weight: 600;
+}
+
+.settings-panel .shortcut-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.settings-panel .shortcut-summary > span { min-width: 0; overflow-wrap: anywhere; }
+.settings-panel .shortcut-summary button,
+.settings-panel .shortcut-recorder button { padding: 4px 8px; }
+.settings-panel .shortcut-control { display: grid; gap: 4px; }
+
+.settings-panel .shortcut-recorder {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.settings-panel .shortcut-recorder input { padding: 6px 8px; }
+.settings-panel .shortcut-recorder input + small { margin: 0; }
+.settings-panel .settings-actions {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}

@@ -1,0 +1,31 @@
+{
+  "name": "pintask",
+  "productName": "PinTask",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PinTask Windows capture prototype",
+  "main": "dist/main.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts\\build-ui.cjs",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test",
+    "package:win": "npm run build && node scripts\\package-windows.cjs --v01",
+    "test:win-package": "node scripts\\smoke-windows.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.9",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "electron": "43.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "koffi": "3.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

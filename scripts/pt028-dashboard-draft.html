@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinTask · 仪表盘布局草稿</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #222; background: #f5f5f4; font: 14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif }
+    header { background: white; border-bottom: 1px solid #ddd; padding: 8px 16px; }
+    main { max-width: 1000px; margin: auto; padding: 16px; display: grid; gap: 16px }
+    h1, h2, p { margin: 0 } h1 { font-size: 24px } h2 { font-size: 16px }
+    small, p { color: #666 } section, article { background: white; border: 1px solid #ddd; border-radius: 4px; padding: 16px }
+    .metrics, .analysis, .week { display: grid; gap: 8px }
+    .metrics { grid-template-columns: repeat(3, 1fr) } .metrics b { display: block; font-size: 24px }
+    .analysis { grid-template-columns: 1fr 1fr }
+    .week { grid-template-columns: repeat(7, 1fr); margin-top: 8px }
+    .week span { border: 1px solid #ddd; border-radius: 4px; padding: 4px; background: var(--fill, #f5f5f4) }
+    .week small { display: block; color: inherit }
+    .sample { display: flex; align-items: flex-end; justify-content: space-around; gap: 8px; height: 128px; text-align: center }
+    .sample div { flex: 1 } .sample i { display: block; background: #56785e; height: var(--bar); width: 65%; margin: auto }
+    @media (max-width: 740px) { .analysis { grid-template-columns: 1fr } }
+  </style>
+</head>
+<body>
+  <header><small>← 返回主页　/　布局草稿 · 合成示例，控件不可操作</small><h1>任务仪表盘</h1></header>
+  <main>
+    <div class="metrics">
+      <article>已完成任务<b>18</b></article><article>平均耗时<b>2 天 4 小时</b></article><article>最长耗时<b>9 天</b></article>
+    </div>
+    <div class="analysis">
+      <section><h2>完成日历</h2><p>‹　示例月份　›</p>
+        <div class="week">
+          <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+          <span>1<small>0</small></span><span style="--fill:#dae4dc">2<small>2</small></span><span>3<small>0</small></span>
+          <span style="--fill:#a3b6a7">4<small>5</small></span><span>5<small>0</small></span><span>6<small>0</small></span>
+          <span style="--fill:#edf1ed">7<small>1</small></span>
+        </div>
+      </section>
+      <section><h2>完成趋势</h2><p>日　/　月　/　年</p>
+        <div class="sample"><div>3<i style="--bar:24px"></i>一月</div><div>9<i style="--bar:72px"></i>二月</div>
+          <div>6<i style="--bar:48px"></i>三月</div></div>
+      </section>
+    </div>
+    <section><h2>项目对比</h2><p>项目名称　/　完成量　/　平均耗时　/　最长耗时</p></section>
+    <section><h2>搜索历史</h2><p>关键词　/　项目　/　日期范围　/　任务类型</p></section>
+    <p>耗时为从创建到完成的日历经过时间，不等于工时。</p>
+  </main>
+</body>
+</html>

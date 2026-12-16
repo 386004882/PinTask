@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light;
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: #222;
+  background: #fff;
+}
+* { box-sizing: border-box; }
+body {
+  height: 100dvh;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #ddd;
+  display: grid;
+  grid-template-rows: 24px minmax(0, 1fr) 22px;
+  overflow: hidden;
+}
+h1, p { margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h1 { font-size: 14px; font-weight: 600; }
+p { color: #666; font-size: 12px; align-self: end; }
+ul { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; }
+li {
+  height: 28px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+li[aria-selected="true"] { color: #fff; background: #222; font-weight: 600; }

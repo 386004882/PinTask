@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+    <title>PinTask · 贴图</title>
+    <link rel="stylesheet" href="pin.css">
+    <script defer src="pin.js"></script>
+  </head>
+  <body>
+    <header id="toolbar" hidden>
+      <span id="zoom" aria-live="polite">贴图</span>
+      <nav aria-label="贴图控制">
+        <button id="zoom-out" aria-label="缩小" title="缩小">−</button>
+        <button id="zoom-in" aria-label="放大" title="放大">+</button>
+        <button id="pin-menu" aria-label="更多贴图操作" title="更多贴图操作">···</button>
+        <button id="close" aria-label="关闭贴图，不改变任务" title="只关闭贴图">×</button>
+      </nav>
+    </header>
+    <main id="pin-surface" tabindex="0" aria-label="贴图；F2 或双击标题可改名，右键或菜单键打开操作菜单">
+      <div id="pin-viewport" hidden>
+        <div id="pin-crop">
+          <img id="pin-image" alt="已保存在本机的截图" draggable="false">
+          <div id="pin-selection" aria-hidden="true" hidden></div>
+          <output id="pin-wheel-zoom" aria-hidden="true" hidden></output>
+        </div>
+        <div id="pin-corners" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
+        <div id="pin-grips" aria-hidden="true">
+          <i data-pin-resize="nwse"></i><i data-pin-resize="ns"></i><i data-pin-resize="nesw"></i>
+          <i data-pin-resize="ew"></i><i data-pin-resize="ew"></i>
+          <i data-pin-resize="nesw"></i><i data-pin-resize="ns"></i><i data-pin-resize="nwse"></i>
+        </div>
+        <nav id="pin-images" aria-label="切换已保存图片" hidden>
+          <button type="button" id="pin-image-previous" aria-label="上一张图片" title="上一张图片">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 4-4 4 4 4"/></svg>
+          </button>
+          <button type="button" id="pin-image-next" aria-label="下一张图片" title="下一张图片">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+          </button>
+        </nav>
+      </div>
+      <p id="pin-error" role="alert" hidden></p>
+    </main>
+    <div id="pin-title" hidden>
+      <h1 id="pin-title-text" dir="auto"></h1>
+      <input id="pin-title-input" type="text" dir="auto" aria-label="行动标题"
+        aria-describedby="pin-title-error" autocomplete="off" hidden>
+      <span id="pin-title-error" role="alert" hidden></span>
+    </div>
+  </body>
+</html>

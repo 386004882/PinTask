@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>PinTask · v0.2 交互预览</title>
+<style>
+  :root{color-scheme:light;--surface:#fff;--quiet:#f5f5f4;--ink:#222;--muted:#666;--line:#ddd;--danger:#a22316;--row:72px;--pad:24px;--nav:192px;--list:320px;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+  *{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--surface)}[hidden]{display:none!important}
+  button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:7px 12px;transition:background 140ms,border-color 140ms}button:hover{background:var(--quiet);border-color:#999}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #222;outline-offset:3px}
+  button.primary{background:#222;color:#fff;border-color:#222}button.primary:hover{background:#444}button.flat{border-color:transparent;background:transparent}
+  p,h1,h2,h3{margin:0;text-wrap:pretty}h1{font-size:26px;line-height:1.28}h2{font-size:17px}small,.muted{color:var(--muted)}kbd{font:12px "Segoe UI","Microsoft YaHei",sans-serif;border:1px solid var(--line);border-radius:4px;padding:3px 6px;background:var(--surface);white-space:nowrap}
+  .bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 24px;border-bottom:1px solid var(--line);min-height:62px;background:var(--surface)}
+  .identity,.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.identity b{font-size:17px;letter-spacing:-.03em}.badge{color:var(--muted);font-size:12px}.workspace{display:grid;grid-template-columns:var(--nav) var(--list) minmax(0,1fr);height:calc(100dvh - 62px);min-height:390px}
+  .nav,.queue,.detail{min-width:0;overflow:auto}.nav{padding:24px 12px;background:var(--quiet);border-right:1px solid var(--line)}.queue{border-right:1px solid var(--line)}.queueHead{padding:24px 18px 16px}.queueHead p{margin-top:5px}
+  .nav p{padding:0 10px 6px;font-size:12px;color:var(--muted)}.nav p:not(:first-child){margin-top:24px}.nav button{display:block;width:100%;margin-bottom:3px;text-align:left}.nav button[aria-current="page"]{background:var(--surface);border-color:var(--line);font-weight:600}
+  .bucket{padding:12px 18px 6px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}.task{width:100%;min-height:var(--row);text-align:left;border:0;border-left:3px solid transparent;border-radius:0;padding:10px 16px;display:grid;align-content:center;gap:3px}.task strong{font-size:14px}.task small{font-size:12px}.task[aria-pressed="true"]{border-left-color:var(--ink);background:var(--quiet)}
+  .detail{padding:32px var(--pad) 64px}.detailInner{max-width:680px;margin:0 auto}.detail .meta{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:12px}.detail h1+label{margin-top:24px}
+  .field{display:grid;gap:6px;margin:16px 0}.field label,.field span{font-size:12px;color:var(--muted)}.field input{width:100%;border:1px solid var(--line);border-radius:4px;padding:8px 10px}.detail h1{margin-bottom:14px}.rule{margin:24px 0 16px;border:0;border-top:1px solid var(--line)}.fake-image{display:grid;place-items:center;min-height:160px;background:var(--quiet);border:1px dashed #aaa;border-radius:6px;color:var(--muted);text-align:center;padding:16px}.detail .fake-image{margin:10px 0}
+  details>summary{cursor:pointer}.narrow{display:none}.settings{max-width:860px;margin:0 auto;padding:32px var(--pad) 72px}.settings header p{margin-top:8px}.settings section{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}.settingRow{display:grid;grid-template-columns:1fr auto;align-items:center;gap:20px;min-height:54px}.settingRow label{display:block;font-weight:600}.settingRow small{display:block}.settingRow select,.settingRow input[type=number]{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:6px 8px;max-width:120px}.settings .actions{margin-top:24px}.warning{color:var(--danger)}
+  dialog{width:min(640px,calc(100% - 32px));border:1px solid var(--line);border-radius:6px;padding:16px;color:var(--ink);background:var(--surface);overflow:visible}dialog::backdrop{background:#2225}dialog .fake-image{min-height:220px;touch-action:none;user-select:none;cursor:grab}dialog .fake-image:active{cursor:grabbing}.pin-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+  .menu{position:absolute;z-index:1;right:16px;bottom:48px;display:grid;min-width:186px;border:1px solid var(--line);border-radius:4px;background:var(--surface);padding:4px}.menu button{text-align:left;border:0}
+  .tweaks{position:fixed;right:14px;bottom:12px;background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:6px 10px}.tweaks select{margin:4px 0}.tweaks label{display:block;font-size:12px;color:var(--muted)}body[data-density="compact"]{--row:52px;--pad:18px}body[data-density="comfortable"]{--row:88px;--pad:36px}
+  @media(max-width:850px){.workspace{grid-template-columns:160px minmax(0,1fr)}.queue{border-right:0}.detail{display:none}.workspace[data-detail="true"] .queue{display:none}.workspace[data-detail="true"] .detail,.narrow{display:block}}
+  @media(max-width:570px){.bar{padding:8px 12px}.badge{display:none}.workspace{grid-template-columns:minmax(0,1fr);height:auto}.nav{display:flex;gap:4px;padding:8px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.nav button{width:auto;white-space:nowrap;margin:0}.nav p{display:none}.settings{padding-top:20px}.settingRow{gap:10px}.settingRow small{font-size:11px}}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="identity"><b>PinTask</b><span class="badge">v0.2 · 交互预览，不读写数据</span></div>
+  <div class="actions"><button id="open-settings">设置</button></div>
+</header>
+<main class="workspace" id="workspace">
+  <nav class="nav" aria-label="工作区">
+    <p>工作区</p><button class="flat" data-view="今日关注" aria-current="page">今日关注</button>
+    <button class="flat" data-view="收件箱">收件箱</button><button class="flat" data-view="完成历史">完成历史</button>
+    <p>项目</p><button class="flat" data-view="项目 A">项目 A</button><button class="flat" data-view="项目 B">项目 B</button><button class="flat" data-view="未归类">未归类</button>
+  </nav>
+  <section class="queue" aria-labelledby="queue-title">
+    <div class="queueHead"><h2 id="queue-title">今日关注</h2><p class="muted" id="queue-description">跨项目查看到期、跟进和重点</p></div>
+    <h3 class="bucket">逾期／今日到期</h3>
+    <button class="task" type="button" aria-pressed="true" data-project="项目 A"><strong>[行动标题 A]</strong><small>项目 A · 今天到期</small></button>
+    <h3 class="bucket">待跟进</h3>
+    <button class="task" type="button" aria-pressed="false" data-project="项目 B"><strong>[行动标题 B]</strong><small>项目 B · 等待跟进</small></button>
+    <h3 class="bucket">今日重点</h3>
+    <button class="task" type="button" aria-pressed="false" data-project="未归类"><strong>[行动标题 C]</strong><small>未归类 · 今日重点</small></button>
+  </section>
+  <section class="detail" aria-labelledby="task-title">
+    <div class="detailInner">
+      <button class="flat narrow" id="back-to-list" type="button">返回列表</button>
+      <div class="meta"><span class="muted" id="project">项目 A</span><small role="status" id="save-status">已保存 · 状态示意</small></div>
+      <h1 id="task-title">[行动标题 A]</h1>
+      <label class="field"><span>备注</span><input id="note" value="[下一步或等待对象]" spellcheck="false"></label>
+      <div class="actions"><button class="primary" id="complete" type="button">完成</button><button id="open-pin" type="button">打开贴图预览</button></div>
+      <hr class="rule">
+      <details open><summary>截图附件</summary><div class="fake-image">[截图占位] · 可折叠</div></details>
+      <details><summary>时间、来源与提醒</summary><p class="muted">[低频字段占位]</p></details>
+    </div>
+  </section>
+</main>
+<main class="settings" id="settings" hidden>
+  <header><button class="flat" id="close-settings" type="button">返回工作台</button><h1>设置</h1><p class="muted">任务自动保存；快捷键和数据设置需明确应用。</p></header>
+  <section>
+    <h2>快捷键</h2>
+    <div class="settingRow"><div>收录图片<small>全局 · 当前生效</small></div><kbd>Ctrl + Alt + Shift + P</kbd></div>
+    <div class="settingRow"><div>显示／隐藏贴图<small>全局 · 当前生效</small></div><kbd>Ctrl + Alt + Shift + O</kbd></div>
+    <div class="settingRow"><div>显示／隐藏主窗<small>全局 · 当前生效</small></div><kbd>Ctrl + Alt + Shift + M</kbd></div>
+    <div class="settingRow"><div>关闭当前贴图<small>贴图内生效；不结束任务</small></div><kbd>Esc</kbd></div>
+  </section>
+  <section>
+    <h2>贴图与鼠标</h2>
+    <div class="settingRow"><div><label for="step">滚轮缩放步长</label><small>每一格滚轮的缩放比例 · 1–50%</small></div><input id="step" type="number" min="1" max="50" value="10"></div>
+    <div class="settingRow"><div><label for="double-click">双击关闭贴图</label><small>拖动不会触发关闭</small></div><input type="checkbox" id="double-click" checked></div>
+    <div class="settingRow"><div><label for="toolbar">贴图工具条</label><small>默认只留图片，右键可找回操作</small></div><select id="toolbar"><option>无工具条</option><option>紧凑</option></select></div>
+  </section>
+  <section>
+    <h2>数据与回收</h2>
+    <div class="settingRow"><div>数据目录<small>[独立本地目录占位]</small></div><button id="path-preview" type="button">查看目录说明</button></div>
+    <div class="settingRow"><div>回收站<small>任务可恢复，不自动永久清除</small></div><span class="muted">自动清理：关</span></div>
+  </section>
+  <div class="actions"><button class="primary" id="apply-preview" type="button">应用预览设置</button><small id="settings-status" role="status"></small></div>
+</main>
+<dialog id="pin" aria-labelledby="pin-label">
+  <div class="fake-image" id="pin-image" tabindex="0" aria-label="贴图预览，右键或菜单键可打开菜单"><span id="pin-label">[贴图占位]</span></div>
+  <div class="pin-footer"><small>拖动 · 右键菜单 · 双击关闭（交互示意）</small><button class="flat" id="pin-menu-button" type="button" aria-expanded="false">操作菜单</button></div>
+  <div class="menu" id="pin-menu" hidden aria-label="贴图操作">
+    <button type="button" id="topmost" aria-pressed="true">置顶：开</button>
+    <button type="button" id="reset-position">重置预览位置</button>
+    <button type="button" id="close-pin">关闭当前贴图</button>
+  </div>
+</dialog>
+<details class="tweaks"><summary>Tweaks</summary><label for="density">任务行密度</label><select id="density"><option value="balanced">平衡</option><option value="compact">紧凑</option><option value="comfortable">舒适</option></select></details>
+<script>
+  const $ = id => document.getElementById(id);
+  const workspace = $('workspace'), settings = $('settings'), pin = $('pin'), image = $('pin-image'), menu = $('pin-menu');
+  const tasks = document.querySelectorAll('.task');
+  let selected = tasks[0], saveTimer, drag, x = 0, y = 0, suppressDoubleClick = 0;
+  const setMenu = open => {
+    menu.hidden = !open;
+    $('pin-menu-button').setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button').focus();
+    else $('pin-menu-button').focus();
+  };
+  const movePin = () => { pin.style.transform = `translate(${x}px, ${y}px)`; };
+  $('open-settings').onclick = () => { workspace.hidden = true; settings.hidden = false; $('close-settings').focus(); };
+  $('close-settings').onclick = () => { settings.hidden = true; workspace.hidden = false; $('open-settings').focus(); };
+  $('back-to-list').onclick = () => { workspace.dataset.detail = 'false'; selected.focus(); };
+  document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
+    document.querySelectorAll('[data-view]').forEach(item => item.removeAttribute('aria-current'));
+    button.setAttribute('aria-current', 'page');
+    $('queue-title').textContent = button.dataset.view;
+    $('queue-description').textContent = button.dataset.view === '今日关注' ? '跨项目查看到期、跟进和重点' : '导航示意 · 预览沿用占位任务';
+    workspace.dataset.detail = 'false';
+  });
+  tasks.forEach(button => button.onclick = () => {
+    selected.setAttribute('aria-pressed', 'false');
+    selected = button;
+    selected.setAttribute('aria-pressed', 'true');
+    $('task-title').textContent = selected.querySelector('strong').textContent;
+    $('project').textContent = selected.dataset.project;
+    workspace.dataset.detail = 'true';
+  });
+  $('note').oninput = () => {
+    clearTimeout(saveTimer);
+    $('save-status').textContent = '待保存 · 状态示意';
+    saveTimer = setTimeout(() => { $('save-status').textContent = '已保存 · 状态示意'; }, 500);
+  };
+  $('complete').onclick = () => { $('save-status').textContent = '完成操作 · 仅预览'; };
+  $('path-preview').onclick = () => { $('settings-status').textContent = '正式版会先验证目标目录并保留原库，再确认切换。'; };
+  $('apply-preview').onclick = () => {
+    $('settings-status').textContent = $('step').reportValidity() ? '预览设置已应用，不改变系统设置。' : '请将缩放步长设为 1–50%。';
+  };
+  $('density').onchange = event => { document.body.dataset.density = event.target.value; };
+  $('open-pin').onclick = () => { x = y = suppressDoubleClick = 0; movePin(); pin.showModal(); image.focus(); };
+  $('pin-menu-button').onclick = () => setMenu(menu.hidden);
+  image.oncontextmenu = event => { event.preventDefault(); setMenu(true); };
+  pin.onkeydown = event => {
+    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); setMenu(false); }
+  };
+  image.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x, y };
+    image.setPointerCapture(event.pointerId);
+  };
+  image.onpointermove = event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+    if (Math.hypot(dx, dy) < 4 && !drag.moved) return;
+    drag.moved = true;
+    x = Math.max(-innerWidth / 4, Math.min(innerWidth / 4, drag.x + dx));
+    y = Math.max(-innerHeight / 4, Math.min(innerHeight / 4, drag.y + dy));
+    movePin();
+  };
+  image.onlostpointercapture = () => { if (drag?.moved) suppressDoubleClick = performance.now() + 550; drag = null; };
+  image.ondblclick = () => { if (!drag?.moved && performance.now() >= suppressDoubleClick && $('double-click').checked) pin.close(); };
+  $('close-pin').onclick = () => pin.close();
+  $('reset-position').onclick = () => { x = y = 0; movePin(); setMenu(false); };
+  $('topmost').onclick = event => {
+    const pressed = event.target.getAttribute('aria-pressed') !== 'true';
+    event.target.setAttribute('aria-pressed', String(pressed));
+    event.target.textContent = `置顶：${pressed ? '开' : '关'}`;
+  };
+  pin.onclose = () => { setMenu(false); $('open-pin').focus(); };
+</script>
+</body>
+</html>

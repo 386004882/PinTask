@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>PinTask · 主窗口改版预览</title>
+<style>
+  :root{color-scheme:light;--paper:#fff;--surface:#f5f5f4;--ink:#222;--muted:#666;--line:#ddd;--error:#a22316;--row:64px;--pad:24px;--lift:0 12px 32px #2222;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+  *{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}[hidden]{display:none!important}
+  h1,h2,h3,p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}h1{font-size:24px;line-height:1.28}h2{font-size:16px}small,.muted{color:var(--muted)}
+  button,input,select{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:4px}button{padding:7px 10px;cursor:pointer}button:not(:disabled):hover{background:var(--surface);border-color:#999}button:disabled{opacity:.6;cursor:default}
+  button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  button.primary{color:var(--paper);background:var(--ink);border-color:var(--ink)}button.primary:hover{background:#444}button.flat{border-color:transparent;background:transparent}
+  input:not([type="checkbox"]),select{width:100%;min-width:0;padding:7px 8px}input[type=checkbox]{accent-color:var(--ink);margin:0}
+  svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .icon-button{width:36px;height:36px;padding:0;display:inline-grid;place-items:center;flex:none}.icon-button[aria-pressed=true],.icon-button[aria-expanded=true]{border-color:#999;background:var(--surface)}
+  .bar,.bar-tools,.heading,.identity,.nav-label,.dialog-row,.inline{display:flex;align-items:center;gap:8px;min-width:0}
+  .bar{justify-content:space-between;padding:8px var(--pad);height:56px;border-bottom:1px solid var(--line)}.identity strong{font-size:18px;letter-spacing:-.025em}.badge{color:var(--muted);font-size:12px}
+  .workspace{display:grid;grid-template-columns:192px 320px minmax(0,1fr);height:calc(100dvh - 56px)}
+  .nav,.queue,.detail{min-width:0;min-height:0;overflow:auto}.nav{padding:24px 8px;background:var(--surface);border-right:1px solid var(--line)}.queue{border-right:1px solid var(--line)}
+  .nav-label{justify-content:space-between;margin:0 8px 4px;color:var(--muted);font-size:12px;font-weight:600;min-height:32px}.nav-label.projects{margin-top:24px}.nav-label .icon-button{width:30px;height:30px}
+  .nav-item{width:100%;display:flex;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere;margin:2px 0}.nav-item[aria-current=page]{font-weight:600;background:var(--paper);border-color:var(--line)}
+  .dot{display:inline-block;width:9px;height:9px;border:1px solid #2224;border-radius:50%;background:var(--swatch,var(--line));flex:none}.c-blue{--swatch:#546e91}.c-green{--swatch:#56785e}.c-red{--swatch:#9d5454}.c-gold{--swatch:#997333}
+  .queue-head{padding:24px 16px 16px;display:grid;gap:12px}.heading{justify-content:space-between}.count{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .search-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.search-wrap{position:relative;display:grid}.search-wrap .icon{position:absolute;inset:9px auto auto 8px;color:var(--muted);pointer-events:none}.search-wrap input{padding-inline-start:32px}
+  .filter-button{display:flex;align-items:center;gap:4px;white-space:nowrap}.filter-button[aria-expanded=true]{background:var(--surface)}.filter-box{display:grid;gap:8px;border:1px solid var(--line);border-radius:6px;padding:12px}.filter-box label{min-width:0}.field{display:grid;gap:4px}.date-fields{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr))}
+  .rows,.project-list,.move-picker ul{margin:0;padding:0;list-style:none}.task-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-top:1px solid var(--line)}.task-row:has([aria-pressed=true]){background:var(--surface)}
+  .task{display:grid;gap:4px;align-content:center;min-height:var(--row);min-width:0;text-align:left;border:0;border-left:3px solid transparent;border-radius:0;padding:8px 8px 8px 13px;background:transparent;overflow-wrap:anywhere}.task[aria-pressed=true]{border-left-color:var(--ink)}.task-meta{font-size:12px;color:var(--muted)}.row-move{margin-inline-end:8px}.empty{padding:16px;color:var(--muted);border-top:1px solid var(--line)}
+  .detail{padding:32px var(--pad)}.detail-inner{max-width:640px;margin:auto}.eyebrow{font-size:12px;color:var(--muted)}.detail h1{margin-top:6px}.saved{margin-top:8px}.notes{margin:24px 0}.placeholder{border:1px dashed #aaa;border-radius:6px;background:var(--surface);min-height:140px;display:grid;place-items:center;text-align:center;padding:16px;margin-top:8px;color:var(--muted)}.detail summary{cursor:pointer}
+  .narrow,.nav-toggle{display:none}.settings-view{display:grid;gap:12px;padding:32px var(--pad);align-content:start}
+  dialog,.move-picker,.toast{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px;box-shadow:var(--lift)}
+  dialog{width:min(420px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:16px}dialog::backdrop{background:#2225}
+  .project-list{margin:12px 0}.dialog-row{min-height:44px;border-bottom:1px solid var(--line);padding-left:4px}.dialog-row .project-name{flex:1;overflow-wrap:anywhere}.project-controls{justify-content:space-between;flex-wrap:wrap}
+  #project-form{display:grid;gap:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.error{color:var(--error)}
+  .move-picker{position:fixed;inset:auto;margin:0;width:min(224px,calc(100% - 16px));max-height:min(284px,calc(100dvh - 16px));overflow:auto;padding:6px;z-index:3}.move-picker h3{padding:4px 8px;font-size:12px;color:var(--muted)}.move-picker button{width:100%;display:flex;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere}.move-picker .chosen{margin-inline-start:auto;font-size:12px;color:var(--muted)}
+  .toast{position:fixed;right:16px;bottom:16px;width:min(342px,calc(100% - 32px));padding:12px;z-index:2;display:grid;gap:4px}.toast .heading{align-items:flex-start}.toast .icon-button{height:28px;width:28px}.toast-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .tweaks{position:fixed;z-index:4;right:16px;top:64px;border:1px solid var(--line);border-radius:4px;background:var(--paper);padding:6px 10px;font-size:12px}.tweaks summary{cursor:pointer}.tweaks label{display:grid;gap:4px;margin:6px 0}.tweaks select{width:auto}body[data-density=compact]{--row:52px;--pad:16px}body[data-density=comfortable]{--row:76px;--pad:32px}
+  @media(max-width:850px){.workspace{grid-template-columns:160px minmax(0,1fr)}.queue{border-right:0}.detail,.workspace[data-detail=true] .queue{display:none}.workspace[data-detail=true] .detail,.narrow{display:block}.queue-head{padding-right:84px}}
+  @media(max-width:570px){.bar{padding-inline:8px}.bar-tools{gap:4px}.badge{display:none}.workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.queue,.detail{grid-row:2}.nav{max-height:36dvh;border:0;border-bottom:1px solid var(--line);padding:8px}.workspace[data-nav=false] .nav{display:none}.nav-toggle{display:inline-grid}.nav-label.projects{margin-top:8px}.detail{padding:36px 16px}.tweaks{right:8px}}
+  @media(prefers-reduced-motion:no-preference){button{transition:background-color 140ms,border-color 140ms}.toast{animation:appear 140ms ease-out}@keyframes appear{from{opacity:0;transform:translateY(4px)}}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" hidden aria-hidden="true">
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m9 4 1.5-.5 1 1.8h1l1-1.8L15 4l.1 2.2 1.4 1 2.1-.6 1 1.3-1.2 1.8.4 1.6 2 .8-.4 1.7-2.2.2-.8 1.4.6 2.1-1.4 1-1.8-1.2-1.6.4-.8 2h-1.7l-.8-2-1.6-.4-1.8 1.2-1.4-1 .6-2.1-.8-1.4-2.2-.2-.4-1.7 2-.8.4-1.6L4.4 8l1-1.3 2.1.6 1.4-1z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 5v5h5M4.6 10A8 8 0 1 1 4.9 16M12 8v4l3 2"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 6 3 3M5 19l1-4L16 5a2 2 0 0 1 3 3L9 18z"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M3 8V6h6l2 2h9v11H3v-4M2 12h11m-3-3 3 3-3 3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM10 6v12"/></symbol>
+</svg>
+<header class="bar">
+  <div class="identity"><strong>PinTask</strong><span class="badge">主窗口改版 · 离线预览</span></div>
+  <div class="bar-tools">
+    <button class="icon-button flat nav-toggle" id="toggle-nav" aria-label="工作区导航" aria-controls="nav" aria-expanded="false" title="工作区导航"><svg class="icon" aria-hidden="true"><use href="#i-nav"/></svg></button>
+    <button class="icon-button primary" id="new-task" aria-label="新建任务" title="新建任务 · Ctrl+N"><svg class="icon" aria-hidden="true"><use href="#i-new"/></svg></button>
+    <button class="icon-button flat" id="settings" aria-label="设置" title="设置"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
+    <button class="icon-button flat" id="history" aria-label="历史记录" title="历史记录" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></button>
+  </div>
+</header>
+<main class="workspace" id="workspace" data-nav="false" data-detail="false">
+  <nav class="nav" id="nav" aria-label="工作区与项目">
+    <p class="nav-label">工作区</p>
+    <button class="nav-item flat" id="all" aria-current="page">全部待办</button>
+    <button class="nav-item flat" id="today">今日关注</button>
+    <div class="nav-label projects"><span>项目</span><button class="icon-button flat" id="open-projects" aria-label="编辑项目" aria-haspopup="dialog" title="编辑项目"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button></div>
+    <div id="nav-projects"></div>
+  </nav>
+  <section class="queue" aria-labelledby="queue-title">
+    <div class="queue-head">
+      <div class="heading"><h2 id="queue-title">全部待办</h2><span class="count" id="count"></span></div>
+      <div class="search-row" id="search-row">
+        <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="search" aria-label="搜索标题或备注" placeholder="搜索标题或备注"></label>
+        <button class="filter-button flat" id="filter" aria-expanded="false" aria-controls="filter-box"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg>筛选<span id="filter-count" hidden></span></button>
+      </div>
+      <div class="filter-box" id="filter-box" hidden>
+        <div class="field" id="task-filters"><label class="inline"><input type="checkbox" id="high">仅高优先级</label><label class="inline"><input type="checkbox" id="waiting">仅等待中</label></div>
+        <div class="field" id="history-filters" hidden><label class="field">项目<select id="history-project"></select></label><div class="date-fields"><label class="field">完成起日<input type="date" id="from"></label><label class="field">完成止日<input type="date" id="through"></label></div></div>
+        <div class="heading"><button class="flat" id="clear">清空筛选</button><button id="apply">应用</button></div>
+      </div>
+    </div>
+    <ul class="rows" id="rows"></ul>
+    <p class="empty" id="empty" hidden>没有匹配的任务。</p>
+  </section>
+  <section class="detail" aria-label="任务详情">
+    <div class="detail-inner">
+      <button class="narrow flat" id="back">返回列表</button>
+      <p class="eyebrow" id="task-context">任务详情</p>
+      <h1 id="task-title">核对首页交互标注</h1>
+      <p class="muted saved" id="task-status">待办 · 已保存</p>
+      <div id="sample-detail">
+        <p class="notes" id="task-note"></p>
+        <details open><summary>截图附件</summary><p class="placeholder">[截图占位 · 16:9]</p></details>
+      </div>
+      <form class="field notes" id="sample-create" hidden><label class="field">任务标题<input id="create-title" required maxlength="60" placeholder="下一步要做什么？"></label><div><button class="primary">创建预览任务</button></div></form>
+    </div>
+  </section>
+</main>
+<section class="settings-view" id="settings-view" aria-label="设置" hidden><div><button id="close-settings" class="flat">返回工作区</button></div><h1>设置</h1><p class="muted">[设置面板沿用原版，此处仅预览入口]</p></section>
+<dialog id="projects-dialog" aria-labelledby="projects-title">
+  <div class="heading"><h2 id="projects-title">项目管理</h2><button class="icon-button flat" id="close-projects" aria-label="关闭项目管理" title="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <ul id="project-list" class="project-list"></ul>
+  <div class="inline project-controls"><button id="add-project"><span aria-hidden="true">+</span> 新建项目</button><small>项目名在列表和移动菜单中可见</small></div>
+  <form id="project-form" hidden>
+    <h3 id="project-form-title">新建项目</h3>
+    <label class="field">项目名称<input id="project-name" required maxlength="40"></label>
+    <label class="field">颜色标记<select id="project-color"><option value="">无标记</option><option value="blue">蓝色</option><option value="green">绿色</option><option value="gold">赭色</option><option value="red">砖红</option></select></label>
+    <p class="error" id="project-error" role="alert" hidden></p>
+    <div class="inline"><button class="primary">保存</button><button type="button" class="flat" id="cancel-project">取消</button></div>
+  </form>
+</dialog>
+<div class="move-picker" id="move-picker" popover="auto" role="group" aria-labelledby="move-title"><h3 id="move-title">移动到</h3><ul id="move-options"></ul></div>
+<div class="toast" id="toast" hidden>
+  <div class="heading"><strong id="toast-title"></strong><button class="icon-button flat" id="dismiss-toast" aria-label="关闭提示" title="关闭提示"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <p class="muted" id="toast-detail"></p>
+  <div class="toast-actions" id="toast-actions"></div>
+</div>
+<div class="sr-only" id="announcement" role="status" aria-atomic="true"></div>
+<details class="tweaks"><summary>Tweaks</summary><label>预览密度<select id="density"><option value="standard">标准</option><option value="compact">紧凑</option><option value="comfortable">舒适</option></select></label><button id="demo-toast">演示回收站提示</button></details>
+<script>
+  const $ = id => document.getElementById(id);
+  const make = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  };
+  function button(text, cls, activate) {
+    const node = make('button', cls, text);
+    node.type = 'button';
+    node.onclick = activate;
+    return node;
+  }
+  function iconButton(icon, cls, label, activate) {
+    const node = button('', `icon-button flat ${cls}`, activate);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(svg.namespaceURI, 'use');
+    use.setAttribute('href', `#i-${icon}`);
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.append(use);
+    node.append(svg);
+    node.title = label;
+    node.setAttribute('aria-label', label);
+    return node;
+  }
+  const projects = [
+    { id: 'release', name: '产品发布', color: 'blue' },
+    { id: 'writing', name: '内容整理', color: 'green' },
+    { id: 'personal', name: '个人事务', color: 'gold' },
+  ];
+  const tasks = [
+    { id: 1, title: '核对首页交互标注', project: 'release', note: '对照标注截屏，确认主按钮与窄窗布局。', high: true, today: true },
+    { id: 2, title: '确认发布文案用词', project: 'writing', note: '等文案反馈后，核对通知标题。', waiting: true },
+    { id: 3, title: '整理本周的配色参考', project: '', note: '待确认项目归类。' },
+    { id: 4, title: '给下周留出半天复盘', project: 'personal', note: '先留时间，再整理待讨论事项。', today: true },
+    { id: 5, title: '归档上一版截图', project: 'release', note: '保留最后确认的附件。', done: '2026-12-12' },
+  ];
+  const none = { id: '', name: '未归类', color: '' };
+  const projectOf = id => projects.find(project => project.id === id) || none;
+  const dot = project => make('span', `dot${project.color ? ` c-${project.color}` : ''}`);
+  const blankFilters = () => ({ high: false, waiting: false, project: '*', from: '', through: '' });
+  let view = 'all', projectFilter = null, selected = 1, filters = blankFilters(), customId = 5;
+  let editingProject = null, projectOrigin = null, moveOrigin = null, timer = null, remaining = 0, due = 0;
+  function chooseTask(id, display = true) {
+    selected = id;
+    const task = tasks.find(item => item.id === id);
+    $('task-title').textContent = task?.title ?? '新建任务';
+    $('task-context').textContent = task ? projectOf(task.project).name : '文字任务';
+    $('task-status').textContent = task ? `${task.done ? '已完成' : task.waiting ? '等待' : '待办'} · 已保存` : '预览中的修改只在本页生效';
+    $('task-note').textContent = task?.note ?? '';
+    $('sample-detail').hidden = !task;
+    $('sample-create').hidden = !!task;
+    if (display) $('workspace').dataset.detail = 'true';
+    renderRows();
+  }
+  function showView(name, project = null) {
+    view = name;
+    projectFilter = project;
+    filters = blankFilters();
+    $('search').value = '';
+    $('workspace').hidden = false;
+    $('settings-view').hidden = true;
+    $('workspace').dataset.detail = 'false';
+    $('workspace').dataset.nav = 'false';
+    $('toggle-nav').setAttribute('aria-expanded', 'false');
+    $('history').setAttribute('aria-pressed', String(view === 'history'));
+    for (const id of ['all', 'today']) {
+      if (id === name && project === null) $(id).setAttribute('aria-current', 'page');
+      else $(id).removeAttribute('aria-current');
+    }
+    $('queue-title').textContent = project !== null ? projectOf(project).name : { all: '全部待办', today: '今日关注', history: '历史记录' }[name];
+    $('search-row').hidden = name === 'today';
+    $('task-filters').hidden = name === 'history';
+    $('history-filters').hidden = name !== 'history';
+    openFilters(false);
+    syncFilterInputs();
+    renderProjects();
+    renderRows();
+  }
+  function renderProjects() {
+    $('nav-projects').replaceChildren(...[...projects, none].map(project => {
+      const node = button(project.name, 'nav-item flat', () => showView('all', project.id));
+      node.prepend(dot(project));
+      if (view === 'all' && projectFilter === project.id) node.setAttribute('aria-current', 'page');
+      return node;
+    }));
+    $('project-list').replaceChildren(...projects.map(project => {
+      const row = make('li', 'dialog-row');
+      row.append(dot(project), make('span', 'project-name', project.name),
+        iconButton('edit', '', `编辑 ${project.name}`, event => editProject(project, event.currentTarget)));
+      return row;
+    }));
+    $('history-project').replaceChildren(...[{ id: '*', name: '所有项目' }, ...projects, none].map(project => new Option(project.name, project.id)));
+    $('history-project').value = filters.project;
+  }
+  function renderRows() {
+    const text = $('search').value.trim().toLocaleLowerCase();
+    const filtered = tasks.filter(task => {
+      if (view === 'today') return !task.done && task.today;
+      if (text && !`${task.title} ${task.note}`.toLocaleLowerCase().includes(text)) return false;
+      if (view === 'history') return task.done && (filters.project === '*' || task.project === filters.project) &&
+        (!filters.from || task.done >= filters.from) && (!filters.through || task.done <= filters.through);
+      return !task.done && (projectFilter === null || task.project === projectFilter) &&
+        (!filters.high || task.high) && (!filters.waiting || task.waiting);
+    });
+    $('rows').replaceChildren(...filtered.map(task => {
+      const row = make('li', 'task-row');
+      const main = button('', 'task', () => chooseTask(task.id));
+      main.setAttribute('aria-pressed', String(task.id === selected));
+      main.append(make('strong', '', task.title), make('span', 'task-meta',
+        [projectOf(task.project).name, task.done || (task.waiting ? '等待' : '待办'), task.high ? '高优先级' : ''].filter(Boolean).join(' · ')));
+      const move = iconButton('move', 'row-move', `移动到…：${task.title}`, () => showMove(task, move));
+      move.dataset.task = String(task.id);
+      move.setAttribute('aria-expanded', 'false');
+      move.setAttribute('aria-controls', 'move-picker');
+      main.oncontextmenu = event => { event.preventDefault(); showMove(task, move); };
+      row.append(main, move);
+      return row;
+    }));
+    $('empty').hidden = filtered.length !== 0;
+    $('count').textContent = `${filtered.length} 项`;
+    const applied = view === 'history' ? [filters.project !== '*', !!filters.from, !!filters.through] : [filters.high, filters.waiting];
+    const count = applied.filter(Boolean).length;
+    $('filter-count').hidden = !count;
+    $('filter-count').textContent = count ? `(${count})` : '';
+  }
+  function syncFilterInputs() {
+    $('high').checked = filters.high;
+    $('waiting').checked = filters.waiting;
+    $('history-project').value = filters.project;
+    $('from').value = filters.from;
+    $('through').value = filters.through;
+  }
+  function openFilters(open) {
+    $('filter-box').hidden = !open;
+    $('filter').setAttribute('aria-expanded', String(open));
+  }
+  function editProject(project, origin) {
+    editingProject = project;
+    projectOrigin = origin;
+    $('project-form').hidden = false;
+    $('project-form-title').textContent = project ? '编辑项目' : '新建项目';
+    $('project-name').value = project?.name ?? '';
+    $('project-color').value = project?.color ?? '';
+    $('project-error').hidden = true;
+    $('project-name').focus();
+  }
+  function closeProjectForm() {
+    $('project-form').hidden = true;
+    (projectOrigin?.isConnected ? projectOrigin : $('add-project')).focus();
+  }
+  function showMove(task, origin) {
+    const picker = $('move-picker');
+    if (picker.matches(':popover-open')) picker.hidePopover();
+    moveOrigin?.setAttribute('aria-expanded', 'false');
+    moveOrigin = origin;
+    origin.setAttribute('aria-expanded', 'true');
+    $('move-options').replaceChildren(...[...projects, none].map(project => {
+      const li = make('li');
+      const choice = button(project.name, 'flat', () => {
+        const previous = task.project;
+        picker.hidePopover();
+        if (previous === project.id) return;
+        task.project = project.id;
+        if (selected === task.id) $('task-context').textContent = project.name;
+        renderRows();
+        ($('rows').querySelector(`[data-task="${task.id}"]`) || $('queue-title')).focus();
+        toast(`已移到「${project.name}」`, task.title, [['撤销', () => {
+          task.project = previous;
+          if (selected === task.id) $('task-context').textContent = projectOf(previous).name;
+          renderRows();
+          toast('已撤销移动', task.title);
+        }]]);
+      });
+      choice.prepend(dot(project));
+      if (project.id === task.project) choice.append(make('small', 'chosen', '当前'));
+      li.append(choice);
+      return li;
+    }));
+    picker.showPopover();
+    const rect = origin.getBoundingClientRect();
+    picker.style.left = `${Math.max(8, Math.min(rect.right - picker.offsetWidth, innerWidth - picker.offsetWidth - 8))}px`;
+    picker.style.top = `${Math.max(8, rect.bottom + picker.offsetHeight + 12 <= innerHeight ? rect.bottom + 4 : rect.top - picker.offsetHeight - 4)}px`;
+    $('move-options').querySelector('button').focus();
+  }
+  function dismiss() {
+    clearTimeout(timer);
+    timer = null;
+    $('toast').hidden = true;
+  }
+  function pauseToast() {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    remaining = Math.max(0, due - performance.now());
+  }
+  function resumeToast() {
+    const panel = $('toast');
+    if (panel.hidden || timer !== null || document.hidden || panel.matches(':hover, :focus-within')) return;
+    due = performance.now() + remaining;
+    timer = setTimeout(dismiss, remaining);
+  }
+  function toast(title, detail, actions = []) {
+    dismiss();
+    $('toast').hidden = false;
+    $('toast-title').textContent = title;
+    $('toast-detail').textContent = detail;
+    $('announcement').textContent = `${title}。${detail}`;
+    $('toast-actions').replaceChildren(...actions.map(([label, run]) => button(label, '', run)));
+    remaining = actions.length ? 12000 : 4500;
+    resumeToast();
+  }
+  $('all').onclick = () => showView('all');
+  $('today').onclick = () => showView('today');
+  $('history').onclick = () => showView(view === 'history' ? 'all' : 'history');
+  $('settings').onclick = () => { $('workspace').hidden = true; $('settings-view').hidden = false; $('close-settings').focus(); };
+  $('close-settings').onclick = () => { $('settings-view').hidden = true; $('workspace').hidden = false; $('settings').focus(); };
+  $('toggle-nav').onclick = () => {
+    const open = $('workspace').dataset.nav !== 'true';
+    $('workspace').dataset.nav = String(open);
+    $('toggle-nav').setAttribute('aria-expanded', String(open));
+  };
+  $('back').onclick = () => { $('workspace').dataset.detail = 'false'; $('queue-title').focus(); };
+  $('new-task').onclick = () => { showView('all'); chooseTask(null); $('create-title').focus(); };
+  $('sample-create').onsubmit = event => {
+    event.preventDefault();
+    const title = $('create-title').value.trim();
+    if (!title) return;
+    tasks.unshift({ id: ++customId, title, project: '', note: '无附件 · 合成预览任务' });
+    chooseTask(customId);
+    $('create-title').value = '';
+    toast('已创建任务', title);
+  };
+  $('search').oninput = renderRows;
+  $('filter').onclick = () => openFilters($('filter-box').hidden);
+  $('apply').onclick = () => {
+    filters = { high: $('high').checked, waiting: $('waiting').checked, project: $('history-project').value, from: $('from').value, through: $('through').value };
+    openFilters(false);
+    renderRows();
+    $('filter').focus();
+  };
+  $('clear').onclick = () => { filters = blankFilters(); $('search').value = ''; syncFilterInputs(); renderRows(); };
+  $('open-projects').onclick = () => { $('project-form').hidden = true; $('projects-dialog').showModal(); };
+  $('close-projects').onclick = () => $('projects-dialog').close();
+  $('add-project').onclick = () => editProject(null, $('add-project'));
+  $('cancel-project').onclick = closeProjectForm;
+  $('project-form').onsubmit = event => {
+    event.preventDefault();
+    const name = $('project-name').value.trim();
+    if (!name || projects.some(project => project !== editingProject && project.name === name)) {
+      $('project-error').textContent = name ? '已有同名项目。' : '请输入项目名称。';
+      $('project-error').hidden = false;
+      return;
+    }
+    const values = { name, color: $('project-color').value };
+    if (editingProject) Object.assign(editingProject, values);
+    else projects.push({ id: String(projects.length + 1), ...values });
+    renderProjects();
+    renderRows();
+    if (selected !== null) $('task-context').textContent = projectOf(tasks.find(task => task.id === selected)?.project).name;
+    if (projectFilter !== null) $('queue-title').textContent = projectOf(projectFilter).name;
+    closeProjectForm();
+    $('projects-dialog').close();
+    toast('已保存项目', name);
+  };
+  $('move-picker').addEventListener('toggle', event => {
+    if (event.newState === 'closed') moveOrigin?.setAttribute('aria-expanded', 'false');
+  });
+  $('queue-title').tabIndex = -1;
+  $('dismiss-toast').onclick = dismiss;
+  $('toast').addEventListener('mouseenter', pauseToast);
+  $('toast').addEventListener('mouseleave', resumeToast);
+  $('toast').addEventListener('focusin', pauseToast);
+  $('toast').addEventListener('focusout', () => queueMicrotask(resumeToast));
+  document.addEventListener('visibilitychange', () => document.hidden ? pauseToast() : resumeToast());
+  $('density').onchange = () => { document.body.dataset.density = $('density').value; };
+  $('demo-toast').onclick = () => {
+    document.querySelector('.tweaks').open = false;
+    toast('截图已在回收站', '没有恢复原任务，也没有创建新任务。', [
+      ['在回收站查看', () => { $('settings').click(); toast('已定位回收站入口', '此处不连接实际数据。'); }],
+      ['仍新建', () => { $('new-task').click(); toast('已打开预览新建', '此处没有读取剪贴板。'); }],
+    ]);
+  };
+  showView('all');
+  chooseTask(1, false);
+</script>
+</body>
+</html>
