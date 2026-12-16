@@ -52,6 +52,9 @@ try {
   cpSync(join(root, 'ui'), join(app, 'ui'), {
     recursive: true, filter: source => !source.endsWith('.tsx') && !source.endsWith('.ts') && !source.endsWith('-preview.html'),
   });
+  for (const asset of ['pin-scope-picker.html', 'pin-scope-preview.css', 'pin-scope-preview.js']) {
+    if (!existsSync(join(app, 'ui', asset))) throw new Error(`Missing runtime scope picker asset: ${asset}`);
+  }
   for (const dependency of ['koffi', join('@koromix', `koffi-win32-${process.arch}`)]) {
     const source = join(root, 'node_modules', dependency);
     if (!existsSync(source)) throw new Error(`Missing native pin display dependency: ${dependency}`);

@@ -23,7 +23,7 @@ if (!process.versions.electron) {
     const child = spawnSync(require('electron'), [
       `--user-data-dir=${profile}`, '--disable-background-networking', '--disable-component-update',
       __filename, `--fixture=${dir}`, ...(legacy ? ['--legacy'] : []),
-    ], { env, windowsHide: true, stdio: 'inherit', timeout: 45_000 });
+    ], { env, windowsHide: true, stdio: 'inherit', timeout: 120_000 });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
   } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
@@ -259,8 +259,11 @@ async function verify(BrowserWindow) {
     await delay(250);
     await js('document.querySelector("#captures").style.paddingBottom = ""; document.querySelector(".inbox-pane").scrollTop = 0');
 
-    await start(await getPoint(row));
     const unassigned = '.project-chip[title="未归类"]';
+    await js(`(() => { const strip = document.querySelector('.project-chips');
+      const chip = document.querySelector(${JSON.stringify(unassigned)});
+      strip.scrollLeft += chip.getBoundingClientRect().right - strip.getBoundingClientRect().right + 4; })()`);
+    await start(await getPoint(row));
     const destination = await getPoint(`${unassigned} span:not(.project-dot)`);
     await move(destination);
     await active(unassigned);

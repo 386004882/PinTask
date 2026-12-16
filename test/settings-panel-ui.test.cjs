@@ -42,7 +42,7 @@ function text(value) {
   return value?.props ? text(value.props.children) : '';
 }
 
-function panel({ start, stop, apply, platform = 'Win32', initial = settings() } = {}) {
+function panel({ start, stop, apply, read, platform = 'Win32', initial = settings() } = {}) {
   const hooks = [], refs = new Set(), listeners = new Map(), calls = [], controls = new Map();
   const body = {};
   const document = { body, activeElement: body, hasFocus: () => true, getElementById: id => controls.get(id) };
@@ -74,7 +74,7 @@ function panel({ start, stop, apply, platform = 'Win32', initial = settings() } 
         calls.push(['recording', active]);
         return (active ? start?.() : stop?.()) ?? true;
       },
-      async readSettings() { return state; },
+      async readSettings() { return read ? read() : state; },
       async applySettings(payload) {
         calls.push(['apply', payload]);
         if (apply) return apply(payload, state);
@@ -148,6 +148,7 @@ function panel({ start, stop, apply, platform = 'Win32', initial = settings() } 
     return event;
   };
   return { props, calls, document, render, node, button, keydown,
+    back: () => nodes.find(item => item.props['data-settings-back'] !== undefined),
     buttons: label => nodes.filter(item => item.type === 'button' && text(item) === label),
     async settle() { render(); await tick(); render(); },
     click(target) { assert.ok(target && !target.props.disabled); target.control.focus(); target.props.onClick(); render(); },
@@ -155,6 +156,30 @@ function panel({ start, stop, apply, platform = 'Win32', initial = settings() } 
     unmount() { mounted = false; hooks.forEach(slot => slot.cleanup?.()); },
   };
 }
+
+test('AC-34 the icon can close settings during initial read but respects the operation lock', async () => {
+  const read = deferred();
+  const ui = panel({ read: () => read.promise });
+  await ui.settle();
+  assert.equal(ui.node('density'), undefined);
+  const back = ui.back();
+  assert.equal(back.props['aria-label'], '返回工作台');
+  assert.equal(back.props.type, 'button');
+  assert.equal(text(back), '');
+  assert.equal(ui.document.activeElement, back.control);
+  assert.ok(!back.ancestors.includes(ui.node('settings-scroll-body')));
+  ui.props.locked = true;
+  ui.render();
+  assert.equal(ui.back().props.disabled, true);
+  ui.props.locked = false;
+  ui.render();
+  ui.click(ui.back());
+  assert.deepEqual(ui.calls, [['editing', true], ['close']]);
+  ui.unmount();
+  read.resolve(settings());
+  await tick();
+  assert.deepEqual(ui.calls, [['editing', true], ['close'], ['editing', false]]);
+});
 
 test('AC-32 the caption limit is a draft applied through the fixed settings footer', async () => {
   const ui = panel();

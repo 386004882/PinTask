@@ -1,6 +1,7 @@
 import { BaseWindow, BrowserWindow, Menu, screen, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import type { OpenPin, PinLayout } from './pin-session';
 import type { CaptureRecord } from './capture';
 import { copyStoredImage } from './image-clipboard';
 import { captionMeasureScript, pinCaption, pinCaptionLayout, pinTitleHeight } from './pin-caption';
@@ -11,7 +12,7 @@ import { actualZoom, centerPinCrop, constrainedZoom, containsPoint, displayedIma
 import { dockAfterDrag, placePinDock, type PinDock } from './pin-dock-geometry';
 import { thumbnailViewportDip } from './pin-preferences';
 import { allPins, pinScopeMatches, type PinScope, type PinScopeReader } from './pin-scope';
-import { PinScopeSwitch, pinScopeLabel, sameScope, scopeSnapshotUnchanged,
+import { PinScopeSwitch, logScopeFailure, pinScopeLabel, sameScope, scopeSnapshotUnchanged,
   type ScopeKeyState, type ScopeSnapshot } from './pin-scope-switch';
 import { openScopePreview } from './pin-scope-preview';
 import { pinStateChanged, pinTitleEditRequested, type FocusedPinShortcuts, type PinAction, type PinCrop, type PinCropEdit,
@@ -77,6 +78,7 @@ interface PinEntry {
   thumbnailSize: Partial<Size> | null;
   dock: PinDock | null;
   collapsed: boolean;
+  restoringCollapse: boolean;
   edgeTimer: ReturnType<typeof setTimeout> | null;
   resizeTimer: ReturnType<typeof setTimeout> | null;
   outsideSince: number | null;
@@ -108,6 +110,7 @@ type PinShortcutBindings = Pick<FocusedPinShortcuts, 'closeKeys' | 'modeKey'> &
 
 export class PinWindows {
   private readonly entries = new Map<string, PinEntry>();
+  private closingAll = false;
   private windowsDisplay: WindowsPinDisplay | null = null;
   private focused: PinEntry | null = null;
   private drag: Drag | null = null;
@@ -132,6 +135,8 @@ export class PinWindows {
     private readonly shortcuts: () => PinShortcutBindings | null,
     private readonly attachments: PinAttachmentReader,
     private readonly scopeReader?: PinScopeReader,
+    private readonly onSessionChanged: () => void = () => {},
+    private readonly onLayoutChanged: () => void = () => {},
   ) {}
 
   async initialize(): Promise<void> {
@@ -144,18 +149,25 @@ export class PinWindows {
       .map(display => display.workArea);
   }
 
-  async open(record: CaptureRecord, title?: string | null): Promise<void> {
+  async open(record: Pick<CaptureRecord, 'id'>, title?: string | null, visibleRequested = true,
+    saved?: PinLayout): Promise<void> {
     const existing = this.entries.get(record.id);
     if (existing) {
       if (title !== undefined) this.updateTitle(record.id, title);
-      await this.setVisibility(existing, true);
+      await this.setVisibility(existing, visibleRequested);
       return;
     }
     const attachmentIds = [...this.attachments.list(record.id)];
-    const first = attachmentIds.length ? this.attachments.read(record.id, attachmentIds[0]) : null;
-    if (!first) throw new Error('Saved task attachment not found');
-    const { width, height } = first;
-    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    let imageIndex = saved?.attachmentId ? Math.max(0, attachmentIds.indexOf(saved.attachmentId)) : 0;
+    let image = attachmentIds.length ? this.attachments.read(record.id, attachmentIds[imageIndex]) : null;
+    if (!image && imageIndex) {
+      imageIndex = 0;
+      image = this.attachments.read(record.id, attachmentIds[0]);
+    }
+    if (!image) throw new Error('Saved task attachment not found');
+    const { width, height } = image;
+    const savedDisplay = saved?.dock && screen.getAllDisplays().find(display => display.id === saved.dock?.displayId);
+    const area = (savedDisplay || screen.getDisplayNearestPoint(saved?.position ?? screen.getCursorScreenPoint())).workArea;
     const prefs = this.preferences();
     const toolbar = pinToolbarHeight(prefs.pin.toolbar);
     // Reserve room for either effect without moving or resizing the image when appearance changes.
@@ -164,8 +176,9 @@ export class PinWindows {
     const chrome = toolbar + (actionTitle ? pinTitleHeight : 0);
     const zoom = Math.min(1, (area.width * 0.65 - effectInset * 2) / width,
       (area.height * 0.65 - chrome - effectInset * 2) / height);
-    const bounds = imageBounds(width, height, Math.max(0.01, zoom), area,
+    const full = imageBounds(width, height, saved?.zoom ?? Math.max(0.01, zoom), area,
       (this.entries.size % 8) * 22, chrome, effectInset);
+    const bounds = saved?.position ? recoverBounds({ ...full, ...saved.position }, [area]) : full;
     const caption = pinCaption(actionTitle, prefs.pin.titleMaxLength);
     const nativeLayout = pinCaptionLayout(bounds, area, caption.estimate);
     const minimum = fullPinMinimum(width, height, area, chrome, effectInset);
@@ -194,23 +207,33 @@ export class PinWindows {
     });
     const entry: PinEntry = {
       id: record.id, window, width, height, toolbar, effectInset,
-      dataUrl: imageUrl(first), attachmentIds, imageIndex: 0, imageRevision: 1,
+      dataUrl: imageUrl(image), attachmentIds, imageIndex, imageRevision: 1,
       ready: Promise.resolve(), cancelOpening: null,
       loaded: false,
-      visibleRequested: true,
+      visibleRequested,
       inScope: this.scope.kind === 'all',
       intentZoom: actualZoom(bounds, width, height, chrome, effectInset),
       title: actionTitle, titleVisible: true, editingTitle: false, titleRequestUntil: 0, mode: 'full',
       captionText: caption.text, captionWidth: caption.estimate, captionRequest: 0, captionDeferred: false,
       nativeLayout, shaped: false,
       crop: { ...fullPinCrop }, fullView: null, thumbnailZoom: 1, thumbnailSize: null,
-      dock: null, collapsed: false, edgeTimer: null, resizeTimer: null, outsideSince: null, revealingStrip: false, cropPress: null,
+      dock: null, collapsed: false, restoringCollapse: false, edgeTimer: null, resizeTimer: null,
+      outsideSince: null, revealingStrip: false, cropPress: null,
       menu: null, menuEpoch: 0,
       grip: null,
     };
     this.entries.set(record.id, entry);
-    this.applyAspect(entry);
-    this.applyShape(entry, bounds);
+    try {
+      if (saved) this.restoreLayout(entry, saved, full, area);
+      else {
+        this.applyAspect(entry);
+        this.applyShape(entry, bounds);
+      }
+    } catch (error) {
+      this.entries.delete(record.id);
+      window.destroy();
+      throw error;
+    }
     if (process.platform === 'darwin') {
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     }
@@ -302,9 +325,13 @@ export class PinWindows {
       }
     });
     window.on('resized', () => this.finishResize(entry));
+    window.on('move', () => {
+      if (this.drag?.entry !== entry) this.layoutChanged(entry);
+    });
     window.on('resize', () => {
       if (entry.resizeTimer) this.trackResize(entry);
       if (entry.resizeTimer) this.applyShape(entry, this.expandedBounds(entry));
+      if (this.drag?.entry !== entry) this.layoutChanged(entry);
       this.notify(entry);
     });
     window.on('focus', () => this.recordFocus(entry));
@@ -322,7 +349,10 @@ export class PinWindows {
     window.on('closed', () => {
       entry.cancelOpening?.();
       this.invalidate(entry);
-      if (this.entries.get(record.id) === entry) this.entries.delete(record.id);
+      if (this.entries.get(record.id) === entry) {
+        this.entries.delete(record.id);
+        if (!this.closingAll) this.onSessionChanged();
+      }
       this.watchScopeClock();
       this.onChanged();
     });
@@ -338,10 +368,21 @@ export class PinWindows {
       await window.loadFile(join(__dirname, '..', 'ui', 'pin.html'));
       this.requireOpen(entry);
       const openingCaption = entry.captionText;
-      await this.measureCaption(entry);
+      await this.measureCaption(entry, !!saved?.dock);
       this.requireOpen(entry);
+      if (entry.restoringCollapse) {
+        entry.restoringCollapse = false;
+        if (entry.dock) {
+          const display = screen.getAllDisplays().find(candidate => candidate.id === entry.dock?.displayId);
+          if (display) {
+            entry.collapsed = true;
+            this.applyDockBounds(entry, display.workArea, true);
+          } else this.undock(entry);
+        }
+      }
       this.refreshScope();
       entry.loaded = true;
+      this.layoutChanged(entry);
       this.notify(entry);
       if (entry.captionText !== openingCaption) void this.measureCaption(entry);
       if (entry.visibleRequested && entry.inScope) this.show(entry);
@@ -350,8 +391,41 @@ export class PinWindows {
       if (!window.isDestroyed()) window.destroy();
       throw error;
     }).finally(() => { entry.cancelOpening = null; });
+    this.onSessionChanged();
     this.onChanged();
     await entry.ready;
+  }
+
+  private restoreLayout(entry: PinEntry, saved: PinLayout, full: Bounds, area: Bounds): void {
+    const { effectInset: inset, width, height } = entry;
+    const chrome = chromeHeight(entry);
+    entry.crop = saved.thumbnail?.crop ?? { ...fullPinCrop };
+    entry.thumbnailSize = saved.thumbnail?.size ?? null;
+    entry.thumbnailZoom = saved.thumbnail?.zoom ?? entry.intentZoom;
+    let bounds = this.expandedBounds(entry);
+    if (saved.mode === 'thumbnail') {
+      entry.mode = 'thumbnail';
+      // Fit the thumbnail from its own origin before clamping the expanded full view.
+      const fitted = this.fitBounds(entry, { ...bounds, ...saved.position }, [area]);
+      bounds = fitted.bounds;
+      if (fitted.crop) entry.crop = fitted.crop;
+      entry.fullView = { width: full.width - inset * 2, height: full.height - chrome - inset * 2,
+        zoom: actualZoom(full, width, height, chrome, inset),
+        originOffset: saved.thumbnail?.fullOffset ?? { x: 0, y: 0 } };
+    }
+    const displays = saved.dock ? screen.getAllDisplays() : [];
+    const display = displays.find(candidate => candidate.id === saved.dock?.displayId);
+    if (display && saved.dock) {
+      entry.dock = placePinDock(display, displays, bounds, saved.dock.edge, !!displayedTitle(entry),
+        this.reservedDocks(entry), entry.captionWidth);
+      if (entry.dock) {
+        // Native minimums may still be enforced during window construction.
+        entry.restoringCollapse = saved.dock.collapsed;
+        this.applyDockBounds(entry, display.workArea);
+        return;
+      }
+    }
+    this.setBounds(entry, bounds, area);
   }
 
   async toggle(id: string, readCapture: () => CaptureRecord, title?: string | null): Promise<void> {
@@ -373,7 +447,7 @@ export class PinWindows {
 
   private async setVisibility(entry: PinEntry, show: boolean): Promise<void> {
     this.requireOpen(entry);
-    entry.visibleRequested = show;
+    this.requestVisibility(entry, show);
     if (entry.loaded) {
       if (!show) this.hide(entry);
       else if (entry.inScope) this.show(entry);
@@ -384,8 +458,14 @@ export class PinWindows {
     this.requireOpen(entry);
   }
 
+  private requestVisibility(entry: PinEntry, show: boolean): void {
+    if (entry.visibleRequested === show) return;
+    entry.visibleRequested = show;
+    this.onSessionChanged();
+  }
+
   private hide(entry: PinEntry): void {
-    entry.visibleRequested = false;
+    this.requestVisibility(entry, false);
     this.invalidate(entry);
     entry.window.hide();
   }
@@ -483,8 +563,11 @@ export class PinWindows {
     const show = action === 'show' ||
       (action === 'toggle' && !Array.from(this.entries.values())
         .some(entry => entry.loaded && entry.inScope ? this.displayed(entry.window) : entry.visibleRequested));
-    for (const entry of this.entries.values()) {
-      entry.visibleRequested = show;
+    const entries = [...this.entries.values()];
+    const changed = entries.some(entry => entry.visibleRequested !== show);
+    for (const entry of entries) entry.visibleRequested = show;
+    if (changed) this.onSessionChanged();
+    for (const entry of entries) {
       if (show && entry.loaded && entry.inScope) this.show(entry);
       else if (!show) this.hide(entry);
     }
@@ -645,10 +728,11 @@ export class PinWindows {
       entry.cropPress = null;
     }
     this.setBounds(entry, bounds, area);
+    this.layoutChanged(entry);
     this.notify(entry);
   }
 
-  private applyDockBounds(entry: PinEntry, area: Bounds): void {
+  private applyDockBounds(entry: PinEntry, area: Bounds, keepExpandedDock = false): void {
     const dock = entry.dock;
     if (!dock) return;
     const target = entry.collapsed ? dock.strip : dock.expanded;
@@ -658,10 +742,14 @@ export class PinWindows {
       // Some platform minimums can override the requested fixed-size strip.
       if (Math.abs(actual.width - target.width) > 1 || Math.abs(actual.height - target.height) > 1 ||
           Math.abs(actual.x - target.x) > 1 || Math.abs(actual.y - target.y) > 1) {
-        this.undock(entry);
+        if (keepExpandedDock) {
+          entry.collapsed = false;
+          this.applyDockBounds(entry, area);
+        } else this.undock(entry);
         return;
       }
     }
+    this.layoutChanged(entry);
     this.notify(entry);
     this.watchEdge(entry);
   }
@@ -679,6 +767,7 @@ export class PinWindows {
     if (entry.mode === 'full' && (old.width !== bounds.width || old.height !== bounds.height)) {
       entry.intentZoom = this.measure(entry);
     }
+    this.layoutChanged(entry);
     this.notify(entry);
   }
 
@@ -744,6 +833,7 @@ export class PinWindows {
     this.clearResize(entry);
     if (entry.collapsed || entry.mode !== 'full' || !this.displayed(entry.window)) return;
     entry.intentZoom = this.measure(entry);
+    this.layoutChanged(entry);
     if (entry.dock || entry.captionWidth || entry.captionDeferred) this.recoverWindow(entry, this.workAreas());
     else this.notify(entry);
   }
@@ -881,14 +971,14 @@ export class PinWindows {
     return true;
   }
 
-  private relayoutCaption(entry: PinEntry): void {
+  private relayoutCaption(entry: PinEntry, keepDockAnchor = true): void {
     // Keep in-flight mouse coordinates and pointer captures stable during gestures.
     if (this.drag?.entry === entry || entry.resizeTimer) { entry.captionDeferred = true; return; }
     const base = this.expandedBounds(entry);
-    this.layout(entry, base, screen.getDisplayMatching(base).workArea, true);
+    this.layout(entry, base, screen.getDisplayMatching(base).workArea, keepDockAnchor);
   }
 
-  private async measureCaption(entry: PinEntry): Promise<void> {
+  private async measureCaption(entry: PinEntry, restoringDock = false): Promise<void> {
     const { captionText, window } = entry;
     if (!captionText || !window.webContents.executeJavaScript) return;
     const request = ++entry.captionRequest;
@@ -897,7 +987,7 @@ export class PinWindows {
       if (request !== entry.captionRequest || window.isDestroyed() || typeof width !== 'number' ||
           !Number.isSafeInteger(width) || width < 12 || width === entry.captionWidth) return;
       entry.captionWidth = width;
-      this.relayoutCaption(entry);
+      this.relayoutCaption(entry, !restoringDock);
     } catch (error) {
       if (!window.isDestroyed()) console.error('PinTask could not measure the pin caption', error);
     }
@@ -1136,17 +1226,20 @@ export class PinWindows {
       const next = selectPinCrop(entry.crop, edit, entry.width, entry.height);
       if (!next) return;
       entry.crop = centerPinCrop(entry.crop, pinCropCenter(next));
+      this.layoutChanged(entry);
       this.notify(entry);
     } else if (edit.kind === 'pan') {
       const next = panPinCrop(entry.crop, edit.dx, edit.dy);
       if (next.x === entry.crop.x && next.y === entry.crop.y) return;
       entry.crop = next;
+      this.layoutChanged(entry);
       this.notify(entry);
     }
   }
 
   private resetCrop(entry: PinEntry): void {
     entry.crop = centerPinCrop(entry.crop);
+    this.layoutChanged(entry);
     this.notify(entry);
   }
 
@@ -1250,6 +1343,7 @@ export class PinWindows {
     }
     this.cancelDrag(entry, false);
     if (!drag.moved || drag.resize?.kind === 'thumbnail') {
+      if (drag.moved) this.layoutChanged(entry);
       if (entry.captionDeferred) this.relayoutCaption(entry);
       this.watchEdge(entry);
       return;
@@ -1283,6 +1377,7 @@ export class PinWindows {
     const { timer, moved, resize } = this.drag;
     this.drag = null;
     clearTimeout(timer);
+    if (moved) this.layoutChanged(entry);
     if (recover && !entry.window.isDestroyed()) {
       if (moved && resize?.kind !== 'thumbnail') {
         this.recoverWindow(entry, this.workAreas());
@@ -1374,14 +1469,28 @@ export class PinWindows {
     this.closeScopePicker?.();
   }
 
-  switchScopeOnRelease(accelerator: string, sample: ScopeKeyState): void {
+  switchScopeOnRelease(accelerator: string, sample: ScopeKeyState, fail = logScopeFailure): void {
     try {
-      const snapshot = this.prepareScopeSnapshot();
-      if (snapshot) this.scopeSwitch.press(accelerator, snapshot, sample);
-      else this.scopeSwitch.cancel();
+      const snapshot = this.prepareScopeSnapshot(), reader = this.scopeReader;
+      if (!snapshot || !reader) throw new Error('Pin scope data is unavailable');
+      const openIds = [...this.entries].filter(([, entry]) => !entry.window.isDestroyed()).map(([id]) => id);
+      const counts = reader.countsByProject(openIds);
+      const today = reader.todayIds();
+      let total = 0, openedToday = 0;
+      for (const group of counts.values()) total += group.total;
+      for (const id of openIds) if (today.has(id)) openedToday++;
+      const choices = snapshot.choices.map(choice => {
+        switch (choice.scope.kind) {
+          case 'all': return { ...choice, opened: openIds.length, total };
+          case 'today': return { ...choice, opened: openedToday, total: today.size };
+          default: return { ...choice,
+            ...(counts.get(choice.scope.kind === 'project' ? choice.scope.id : null) ?? { opened: 0, total: 0 }) };
+        }
+      });
+      this.scopeSwitch.press(accelerator, { ...snapshot, choices }, sample, fail);
     } catch (error) {
       this.scopeSwitch.cancel();
-      console.error('PinTask could not start the pin visibility preview', error);
+      fail(error);
     }
   }
 
@@ -1565,6 +1674,32 @@ export class PinWindows {
       .map(({ id, window }) => ({ id, visible: this.displayed(window) }));
   }
 
+  private layoutChanged(entry: PinEntry): void {
+    if (entry.loaded && !entry.window.isDestroyed() && this.drag?.entry !== entry) this.onLayoutChanged();
+  }
+
+  openSnapshot(includeLayout = false): OpenPin[] {
+    return Array.from(this.entries.values())
+      .filter(({ window }) => !window.isDestroyed())
+      .map(entry => {
+        const { id, visibleRequested } = entry;
+        if (!includeLayout) return { id, visibleRequested };
+        const { x, y } = this.expandedBounds(entry);
+        const { dock, mode, fullView } = entry;
+        const zoom = fullView?.zoom ?? (entry.resizeTimer || this.drag?.entry === entry && this.drag.resize?.kind === 'full'
+          ? this.measure(entry) : entry.intentZoom);
+        const layout: PinLayout = {
+          attachmentId: entry.attachmentIds[entry.imageIndex],
+          position: { x, y }, mode, zoom,
+          thumbnail: { zoom: entry.thumbnailZoom, crop: { ...entry.crop },
+            size: entry.thumbnailSize ?? undefined, fullOffset: fullView?.originOffset },
+          dock: dock ? { displayId: dock.displayId, edge: dock.edge,
+            collapsed: entry.collapsed || entry.restoringCollapse } : undefined,
+        };
+        return { id, visibleRequested, layout };
+      });
+  }
+
   private displayed(window: BaseWindow): boolean {
     return !window.isDestroyed() && window.isVisible() && !window.isMinimized();
   }
@@ -1579,6 +1714,13 @@ export class PinWindows {
   closeAll(): void {
     this.scopeMenuEpoch++;
     this.cancelScopeSwitch();
-    for (const { window } of this.entries.values()) window.destroy();
+    if (!this.entries.size || this.closingAll) return;
+    this.closingAll = true;
+    try {
+      for (const { window } of this.entries.values()) if (!window.isDestroyed()) window.destroy();
+    } finally {
+      this.closingAll = false;
+      this.onSessionChanged();
+    }
   }
 }

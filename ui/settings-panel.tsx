@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { pinBorderDip, pinTitleLength, thumbnailViewportDip } from '../src/pin-preferences';
 import { focusedShortcutActions, globalShortcutActions, pinImageShortcutReserved, type DesktopSettings, type SettingsApplyResult, type SettingsState,
   type ShortcutAction, type ShortcutConflict } from '../src/protocol';
+import { BackButton } from './back-button';
 
 const shortcutLabels: Record<ShortcutAction, string> = {
   capture: '收录图片', toggleMain: '显示／隐藏主窗口', togglePins: '显示／隐藏已打开的贴图',
@@ -95,6 +96,7 @@ function Row({ id, label, help, children }: { id: string; label: string; help?: 
 
 interface Props {
   locked: boolean;
+  backSlot?: HTMLElement | null;
   onClose(): void;
   onDensity(density: DesktopSettings['density']): void;
   onNotice(message: string): void;
@@ -105,7 +107,7 @@ interface Props {
   dataRequest?: number | null;
 }
 
-export function SettingsPanel({ locked, onClose, onDensity, onNotice, globalTools, pinTools, dataTools, dataRequest }: Props) {
+export function SettingsPanel({ locked, backSlot, onClose, onDensity, onNotice, globalTools, pinTools, dataTools, dataRequest }: Props) {
   const [state, setState] = useState<SettingsState | null>(null);
   const [draft, setDraft] = useState<PreferenceDraft | null>(null);
   const [tab, setTab] = useState<Tab>(dataRequest != null ? 'data' : 'global');
@@ -129,7 +131,7 @@ export function SettingsPanel({ locked, onClose, onDensity, onNotice, globalTool
   densityCallback.current = onDensity;
   const dirty = !!state && !!draft && JSON.stringify(draft) !== JSON.stringify(preferences(state.requested));
 
-  useEffect(() => { back.current?.focus(); }, []);
+  useLayoutEffect(() => { back.current?.focus(); }, [backSlot]);
   useEffect(() => { if (confirm) focusConfirm.current?.focus(); }, [confirm]);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -418,12 +420,12 @@ export function SettingsPanel({ locked, onClose, onDensity, onNotice, globalTool
   const shortcutHelp = <>全局可用单个字母、数字或 F1–F24（单独 F2 保留给贴图改名{windows() ? '，Windows 不支持 F12' : ''}），
     或 {primaryLabel()} 加 Alt／Shift 再加字母、数字或功能键。录制时不会触发 PinTask 的快捷键。</>;
   return <main className="settings-scroll" aria-labelledby="settings-heading">
+    <BackButton pane="settings" slot={backSlot} ref={back} disabled={busy || locked} onClick={() => {
+      cancelRecorder();
+      if (dirty) setConfirm('leave'); else onClose();
+    }} />
     <div className="settings-panel settings-scroll-body" id="settings-scroll-body">
       <header className="settings-heading">
-        <button ref={back} data-settings-back="" disabled={busy || locked} onClick={() => {
-          cancelRecorder();
-          if (dirty) setConfirm('leave'); else onClose();
-        }}>返回工作台</button>
         <h1 id="settings-heading">设置</h1>
         <p className="muted">快捷键逐项确认；其他偏好使用「应用设置」保存。</p>
       </header>

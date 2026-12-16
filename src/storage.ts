@@ -22,6 +22,7 @@ import { decodePngRgba8, PIXEL_ALGORITHM_VERSION } from './png';
 import { existingSqliteFile } from './sqlite-file';
 import { checkAttachmentDimensions, checkAttachmentSize, InvalidAttachments, validateAttachmentId, validateAttachmentPng } from './task-attachments';
 import { dashboardCompletionDate, summarizeDashboard, validateDashboardYear } from './dashboard';
+import type { ScopeCounts } from './pin-scope';
 
 function literalPattern(text: string): string {
   return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
@@ -49,6 +50,10 @@ const pendingTaskVisibility = `
     SELECT 1 FROM tasks AS parent
     WHERE parent.id = tasks.parent_id AND parent.deleted_at IS NULL AND parent.status = 'done'
   )`;
+
+const todayDue = 'julianday(tasks.due_at) < ?';
+const todayFollowUp = 'julianday(tasks.follow_up_at) <= julianday(?)';
+const todayFocus = 'tasks.focus_date = ?';
 
 function assertFreshDatabase(db: DatabaseSync): void {
   const pages = db.prepare('PRAGMA page_count').get()?.page_count;
@@ -345,6 +350,24 @@ export class SqliteCaptureStore implements CaptureStore {
     });
   }
 
+  pinScopeCountsByProject(openIds: readonly string[]): ReadonlyMap<string | null, ScopeCounts> {
+    const counts = new Map<string | null, ScopeCounts>();
+    // Group by the task's own project (not its parent's) and count each open task once.
+    const rows = this.db.prepare(`
+      SELECT project_id, count(*) AS total,
+        count(*) FILTER (WHERE id IN (SELECT value FROM json_each(?))) AS opened
+      FROM tasks WHERE deleted_at IS NULL GROUP BY project_id
+    `);
+    for (const { project_id, total, opened } of rows.iterate(JSON.stringify(openIds))) {
+      if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1 ||
+          typeof opened !== 'number' || !Number.isSafeInteger(opened) || opened < 0 || opened > total) {
+        throw new Error('Invalid pin scope counts');
+      }
+      counts.set(project_id === null ? null : validateProjectId(project_id), { total, opened });
+    }
+    return counts;
+  }
+
   createProject(input: string, inputColor: ProjectColor = null): Project {
     const name = validateProjectName(input);
     const color = validateProjectColor(inputColor);
@@ -450,13 +473,26 @@ export class SqliteCaptureStore implements CaptureStore {
     `;
     return {
       date,
-      due: this.db.prepare(`${select} julianday(tasks.due_at) < ? ORDER BY tasks.due_at, tasks.rowid DESC`)
+      due: this.db.prepare(`${select} ${todayDue} ORDER BY tasks.due_at, tasks.rowid DESC`)
         .all(end).map(row => this.decodePlanned(row)),
-      followUp: this.db.prepare(`${select} julianday(tasks.follow_up_at) <= julianday(?) ORDER BY tasks.follow_up_at, tasks.rowid DESC`)
+      followUp: this.db.prepare(`${select} ${todayFollowUp} ORDER BY tasks.follow_up_at, tasks.rowid DESC`)
         .all(now.toISOString()).map(row => this.decodePlanned(row)),
-      focus: this.db.prepare(`${select} tasks.focus_date = ? ORDER BY tasks.priority, tasks.rowid DESC`)
+      focus: this.db.prepare(`${select} ${todayFocus} ORDER BY tasks.priority, tasks.rowid DESC`)
         .all(date).map(row => this.decodePlanned(row)),
     };
+  }
+
+  todayScopeTaskIds(): ReadonlySet<string> {
+    const now = this.clock();
+    const date = localCalendarDate(now);
+    const rows = this.db.prepare(`
+      SELECT id FROM tasks WHERE ${pendingTaskVisibility} AND (${todayDue} OR ${todayFollowUp} OR ${todayFocus})
+    `);
+    const ids = new Set<string>();
+    for (const { id } of rows.iterate(localDateBoundary(date, true), now.toISOString(), date)) {
+      ids.add(validateTaskId(id));
+    }
+    return ids;
   }
 
   private readonly plannedColumns = `

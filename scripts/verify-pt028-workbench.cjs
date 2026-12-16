@@ -23,7 +23,7 @@ if (!process.versions.electron) {
     const env = { ...process.env, TMP: scratch, TEMP: scratch };
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawnSync(require('electron'), [`--user-data-dir=${profile}`, '--disable-background-networking',
-      '--disable-component-update', __filename, `--fixture=${scratch}`], { env, windowsHide: true, stdio: 'inherit', timeout: 90_000 });
+      '--disable-component-update', __filename, `--fixture=${scratch}`], { env, windowsHide: true, stdio: 'inherit', timeout: 120_000 });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
   } finally { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
@@ -84,7 +84,7 @@ function installFixture() {
   calls.refresh = notify;
   window.addEventListener('error', event => calls.errors.push(event.message));
   window.addEventListener('unhandledrejection', event => calls.errors.push(String(event.reason)));
-  window.pinTask = {
+    window.pinTask = {
     async readSettings() {
       const shortcuts = { capture: null, toggleMain: null, togglePins: null, reopenPin: null, switchPinScope: null,
         closePin: null, togglePinMode: null, previousPinImage: null, nextPinImage: null };
@@ -108,6 +108,7 @@ function installFixture() {
     async readProjects() { return projects; },
     async readTaskPage({ projectId, filters }, cursor) {
       calls.workQueue++;
+      calls.lastQueue = { projectId, filters, cursor };
       const all = [...tasks.values()].filter(head => pending(head) &&
         (projectId === null || (head.plan.projectId ?? '') === projectId) && head.task.title.includes(filters.text));
       const offset = Number(cursor || 0);
@@ -230,7 +231,8 @@ function installFixture() {
     onMainVisibilityChanged: noopSubscribe,
     onSettingsRequested(callback) { calls.openSettings = callback; return noopSubscribe(); },
     onTaskRequested(callback) {
-      calls.requestTask = id => callback(id, { taskId: id, epoch, lifecycle: tasks.get(id).revisions.lifecycle_revision });
+      calls.requestTask = (id, targetEpoch = epoch) =>
+        callback(id, { taskId: id, epoch: targetEpoch, lifecycle: tasks.get(id).revisions.lifecycle_revision });
       return noopSubscribe();
     },
     onEditorQuitRequested(callback) { calls.requestQuit = callback; return noopSubscribe(); },
@@ -266,6 +268,8 @@ async function verify(BrowserWindow) {
     const row = id => `.task-row[data-capture-id="${id}"]`;
     const detach = '.queue-title > .task-top-level';
     const projectDrop = '.project-chip[title="Beta"]';
+    const revealChip = selector => js(`(() => { const chip = ${q(selector)}, strip = ${q('.project-chips')};
+      strip.scrollLeft += chip.getBoundingClientRect().left - strip.getBoundingClientRect().left - 4; })()`);
     const windowAction = action => `[data-window-action="${action}"]`;
     const fold = id => `${row(id)} .row-fold`;
     const childStatus = label => `input.relation-status[aria-label="子任务完成状态：${label}"]`;
@@ -289,7 +293,20 @@ async function verify(BrowserWindow) {
       });
     };
     const start = async id => {
-      const xy = await point(`${row(id)} .capture-row`);
+      const source = `${row(id)} .capture-row`;
+      const xy = await point(source);
+      const hit = await js(`(() => {
+        const hit = document.elementFromPoint(${xy.x}, ${xy.y});
+        if (hit?.closest(${JSON.stringify(source)})) return null;
+        return { hit: hit?.outerHTML.slice(0, 160), viewport: [innerWidth, innerHeight],
+          scroll: ${q('.inbox-pane')}.scrollTop, point: ${JSON.stringify(xy)},
+          layout: ['.app-shell', '.workspace', '.inbox-pane', '.queue-navigation', '.project-chips', '#captures',
+            '#today-due', '#today-followUp', ${JSON.stringify(source)}, '.create-dock'].map(selector => {
+              const { top, left, width, height } = document.querySelector(selector)?.getBoundingClientRect() ?? {};
+              return [selector, top, left, width, height];
+            }) };
+      })()`);
+      assert.equal(hit, null, `Drag source must be visible: ${JSON.stringify(hit)}`);
       const base = await rect(row(id));
       await mouse('mouseMoved', xy, 0);
       await mouse('mousePressed', xy, 1);
@@ -341,14 +358,229 @@ async function verify(BrowserWindow) {
         assert.equal(await js(`${q(selector)}.title === ${q(selector)}.getAttribute('aria-label') && ${q(selector)}.tabIndex === 0`), true);
       }
       if (await js(`!!${q('#view-dashboard')}`)) {
-        assert.equal(await js(`${q('#view-dashboard')}.nextElementSibling.className`), 'window-divider');
+        assert.equal(await js(`${q('#view-dashboard')}.nextElementSibling.id`), 'open-settings');
+        assert.equal(await js(`${q('#open-settings')}.nextElementSibling.className`), 'window-divider');
         assert.equal(await js(`${q('.window-divider')}.nextElementSibling.className`), 'window-controls');
       }
     };
+    const create = '#new-text-task';
+    const checkCreate = async (content = '.inbox-pane') => {
+      const fab = await rect(create);
+      const pane = await rect(content);
+      assert.ok(fab.right < await js('innerWidth') && fab.right > await js('innerWidth') - 20);
+      assert.ok(fab.bottom < await js('innerHeight') && fab.bottom > await js('innerHeight') - 20);
+      if (pane.right > fab.left) assert.ok(fab.top >= pane.bottom, 'Floating create stays outside scrolling content');
+      assert.equal(await hits(create), true);
+      assert.equal(await js(`${q(create)}.closest('.app-header')`), null);
+    };
     await header();
     assert.equal(win.isResizable(), true);
-    for (const width of [320, 560]) await header(width);
+    const splitter = '[role="separator"][aria-controls="workspace-nav"]';
+    const paneWidth = () => js(`${q('#workspace-nav')}.offsetWidth`);
+    const splitterValue = name => js(`Number(${q(splitter)}.getAttribute('aria-value${name}'))`);
+    const startWidth = await paneWidth();
+    await js(`${q(splitter)}.focus()`);
+    await key('Home', 36);
+    assert.equal(await paneWidth(), await splitterValue('min'));
+    assert.equal(await splitterValue('now'), await paneWidth());
+    await key('ArrowLeft', 37);
+    assert.equal(await paneWidth(), await splitterValue('min'));
+    await key('ArrowRight', 39);
+    assert.equal(await paneWidth(), (await splitterValue('min')) + 8);
+    await key('End', 35);
+    assert.equal(await paneWidth(), await splitterValue('max'));
+    await key('ArrowRight', 39);
+    assert.equal(await paneWidth(), await splitterValue('max'));
+    const separatorPress = async delta => {
+      const xy = await point(splitter);
+      await mouse('mousePressed', xy, 1);
+      const end = { x: xy.x + delta, y: xy.y };
+      await mouse('mouseMoved', end, 1);
+      return end;
+    };
+    const current = await paneWidth();
+    const end = await separatorPress(startWidth + 24 - current);
+    await wait(`${q('#workspace-nav')}.offsetWidth === ${startWidth + 24}`);
+    assert.equal(await js(`!!${q('.task-drag-ghost')}`), false);
+    await mouse('mouseReleased', end, 0);
+    const canceled = await separatorPress(24);
+    await wait(`${q('#workspace-nav')}.offsetWidth === ${startWidth + 48}`);
+    await key('Escape', 27);
+    await mouse('mouseReleased', canceled, 0);
+    assert.equal(await paneWidth(), startWidth + 24, 'Canceled drag restores the prior width');
+    await win.loadFile(join(dir, 'index.html'));
+    await wait(`!!${q('#load-more')} && !${q(create)}.disabled`);
+    assert.equal(await paneWidth(), startWidth + 24, 'A committed width survives a renderer reload');
+    for (const width of [320, 560]) {
+      await header(width);
+      await wait(`${q('#workspace-nav')}.offsetWidth === Number(${q(splitter)}.getAttribute('aria-valuenow'))`);
+      assert.ok(await paneWidth() <= await splitterValue('max'));
+      assert.ok((await rect('.inbox-pane')).width >= 184);
+      await checkCreate();
+      await click('.workspace-toggle');
+      await wait(`!${q(splitter)}`);
+      await checkCreate();
+      await click('.workspace-toggle');
+    }
     await header(1120);
+    await wait(`${q('#workspace-nav')}.offsetWidth === ${startWidth + 24}`);
+    await checkCreate();
+    await click(create);
+    await wait(`${q('#editor-heading')}?.textContent === '新建任务' && document.activeElement.id === 'task-title'`);
+    await checkCreate('.detail-scroll');
+    assert.ok((await rect('.detail-footer')).bottom <= (await rect(create)).top);
+    await header(320);
+    await checkCreate('.detail-scroll');
+    const createPoint = await point(create);
+    const savePoint = await point('#save-task');
+    assert.equal(await hits('#save-task'), true);
+    await js(`${q('.detail-scroll')}.scrollTop = ${q('.detail-scroll')}.scrollHeight`);
+    assert.deepEqual(await point(create), createPoint);
+    assert.deepEqual(await point('#save-task'), savePoint);
+    await click('#cancel-new');
+    await wait(`!${q('#task-form')}`);
+    await key('n', 78, 2);
+    await wait(`${q('#editor-heading')}?.textContent === '新建任务' && document.activeElement.id === 'task-title'`);
+    await click('#cancel-new');
+    await wait(`!${q('#task-form')}`);
+    await header(1120);
+    assert.equal(await js('fixture.edits.length'), 0);
+    const strip = q('.project-chips');
+    const pane = q('.inbox-pane');
+    const scrollStrip = position => js(`${strip}.scrollLeft = ${position}`);
+    const stripWheel = options => js(`(() => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ${options} });
+      ${q('#filter-today')}.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+    await header(320);
+    assert.equal(await js(`getComputedStyle(${strip}).scrollbarWidth`), 'none');
+    assert.ok(await js(`${strip}.scrollWidth - ${strip}.clientWidth > 50`));
+    await scrollStrip(0);
+    assert.equal(await stripWheel('deltaMode: 1, deltaY: 2'), true);
+    assert.equal(await js(`${strip}.scrollLeft`), 32);
+    assert.equal(await stripWheel('deltaX: 5, deltaY: 20'), false);
+    assert.equal(await stripWheel('deltaY: 20, shiftKey: true'), false);
+    assert.equal(await stripWheel('deltaY: 20, ctrlKey: true'), false);
+    assert.equal(await js(`${strip}.scrollLeft`), 32);
+    assert.equal(await stripWheel('deltaMode: 2, deltaY: 1'), true);
+    assert.equal(await js(`${strip}.scrollLeft`), await js(`${strip}.scrollWidth - ${strip}.clientWidth`));
+    assert.equal(await stripWheel('deltaY: 20'), false, 'Wheel can reach the list at the end');
+    assert.equal(await stripWheel('deltaY: -20'), true, 'Wheel can reverse at the end');
+    await scrollStrip(0);
+    assert.equal(await stripWheel('deltaY: -20'), false, 'Wheel can reach the list at the start');
+    const todayChip = '#filter-today';
+    const allChip = '#filter-all';
+    const clickAt = async xy => {
+      await mouse('mousePressed', xy, 1);
+      await mouse('mouseReleased', xy, 0);
+    };
+    const todayPoint = await point(todayChip);
+    const dragEnd = { ...todayPoint, x: todayPoint.x - 24 };
+    await mouse('mousePressed', todayPoint, 1);
+    await mouse('mouseMoved', { ...todayPoint, x: todayPoint.x - 2 }, 1);
+    assert.equal(await js(`${strip}.scrollLeft`), 0);
+    await mouse('mouseMoved', dragEnd, 1);
+    await wait(`${strip}.scrollLeft === 24 && ${strip}.dataset.scrolling === 'true'`);
+    assert.equal(await js(`!!${q('.task-drag-ghost')}`), false);
+    assert.ok(await js(`document.elementFromPoint(${dragEnd.x}, ${dragEnd.y}).closest('${todayChip}')`));
+    await mouse('mouseReleased', dragEnd, 0);
+    await wait(`!${strip}.dataset.scrolling`);
+    assert.equal(await js(`${q(todayChip)}.getAttribute('aria-pressed')`), 'false', 'Releasing over the same chip does not select it');
+    await clickAt(await point(todayChip));
+    await wait(`${q(todayChip)}.getAttribute('aria-pressed') === 'true'`);
+    await scrollStrip(0);
+    await clickAt(await point(allChip));
+    await wait(`${q(allChip)}.getAttribute('aria-pressed') === 'true'`);
+    const wheel = (deltaX, deltaY) => cdp.sendCommand('Input.dispatchMouseEvent',
+      { type: 'mouseWheel', ...todayPoint, deltaX, deltaY });
+    await wheel(28, 0);
+    await wait(`${strip}.scrollLeft > 0`);
+    await wheel(0, 28);
+    await wait(`${strip}.scrollLeft > 28`);
+    await js(`(() => {
+      const spacer = document.createElement('div');
+      spacer.id = 'fixture-list-spacer';
+      spacer.style.height = '1200px';
+      ${pane}.append(spacer);
+    })()`);
+    await scrollStrip(10000);
+    await wheel(0, 80);
+    await wait(`${pane}.scrollTop > 0`);
+    await js(`${q('#fixture-list-spacer')}.remove(); ${pane}.scrollTop = 0`);
+
+    await scrollStrip(0);
+    const touch = (type, x) => cdp.sendCommand('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: todayPoint.y }],
+    });
+    await touch('touchStart', todayPoint.x);
+    for (const dx of [8, 20, 36, 52]) await touch('touchMove', todayPoint.x - dx);
+    await touch('touchEnd');
+    await wait(`${strip}.scrollLeft > 0`);
+    assert.equal(await js(`${q(todayChip)}.getAttribute('aria-pressed')`), 'false');
+    await scrollStrip(0);
+    await js(`${q(todayChip)}.focus()`);
+    for (let i = 0; i < 3; i++) await key('Tab', 9);
+    const unassigned = '.project-chip[title="未归类"]';
+    await wait(`document.activeElement === ${q(unassigned)} && ${strip}.scrollLeft > 0`);
+    assert.equal(await hits(unassigned), true, 'Keyboard focus reveals offscreen chips');
+    await key('Enter', 13);
+    await wait(`${q(unassigned)}.getAttribute('aria-pressed') === 'true'`);
+    await scrollStrip(0);
+    await clickAt(await point(allChip));
+    await wait(`${q(allChip)}.getAttribute('aria-pressed') === 'true'`);
+    await header(560);
+    await click('.workspace-toggle');
+    await wait(`${strip}.scrollWidth === ${strip}.clientWidth`);
+    assert.equal(await stripWheel('deltaY: 20'), false, 'Non-overflowing strip does not consume the wheel');
+    await click('.workspace-toggle');
+
+    const searchToggle = '#toggle-task-search';
+    const searchInput = '#task-search';
+    const filterButton = '.filter-button';
+    const searchField = '#task-search-field';
+    await header(320);
+    assert.equal(await js(`${q('#task-search-field')}.hidden`), true);
+    await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await js(`${q(searchToggle)}.focus()`);
+    await key('Enter', 13);
+    await wait(`document.activeElement === ${q(searchInput)}`);
+    assert.equal(await js(`getComputedStyle(${q('#task-search-field')}).animationName`), 'none');
+    for (const width of [320, 560, 1120]) {
+      await header(width);
+      const [toolbar, toggle, field, input, submit, filter] = await Promise.all(
+        ['.queue-filter-tools', searchToggle, searchField, searchInput, '#search-tasks', filterButton].map(rect));
+      assert.ok(toggle.right <= field.left && field.right <= filter.left && filter.right <= toolbar.right);
+      assert.ok(Math.abs(toggle.top - field.top) <= 1 && Math.abs(filter.top - field.top) <= 1, 'Controls stay on one row');
+      assert.ok(input.width >= 40 && input.right <= submit.left, 'Search keeps usable input width');
+      for (const selector of [searchToggle, searchInput, '#search-tasks', filterButton]) assert.equal(await hits(selector), true);
+    }
+    await header(320);
+    await key('Tab', 9);
+    await wait(`document.activeElement === ${q('#search-tasks')}`);
+    await key('Tab', 9);
+    await wait(`document.activeElement === ${q(filterButton)}`);
+    await key('Tab', 9, 8);
+    await key('Tab', 9, 8);
+    await wait(`document.activeElement === ${q(searchInput)}`);
+    await cdp.sendCommand('Input.insertText', { text: 'Synthetic Leaf' });
+    await key('Enter', 13);
+    await wait(`fixture.lastQueue?.filters.text === 'Synthetic Leaf' && !!${q(row('leaf'))} && !${q('#load-more')}`);
+    await key('Escape', 27);
+    await wait(`${q('#task-search-field')}.hidden && document.activeElement === ${q(searchToggle)}`);
+    assert.equal(await js(`${q(searchToggle)}.dataset.searchActive`), 'true');
+    await click(searchToggle);
+    await wait(`document.activeElement === ${q(searchInput)} && ${q(searchInput)}.value === 'Synthetic Leaf'`);
+    await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    assert.equal(await js(`getComputedStyle(${q('#task-search-field')}).animationName`), 'task-search-enter');
+    await click('.filter-button');
+    await wait(`!${q('#queue-filter-panel')}.hidden`);
+    await js(`${q('#clear-task-filters')}.focus()`);
+    await click('#clear-task-filters');
+    await wait(`fixture.lastQueue?.filters.text === '' && !!${q('#load-more')} && document.activeElement === ${q('.filter-button')}`);
+    await click(searchToggle);
+    await header(1120);
+    console.log('AC-34 task-list strip and inline search/filters checked');
     const maximize = windowAction('toggle-maximized');
     const maximizePoint = await point(maximize);
     await mouse('mousePressed', maximizePoint, 1);
@@ -366,13 +598,17 @@ async function verify(BrowserWindow) {
     await header();
     await click(windowAction('minimize'));
     await wait('fixture.windowActions[2] === "minimize"');
-    await clickButton('返回', '.settings-heading');
+    await click('[data-pane-back="settings"]');
     await wait(`!${q('#settings-heading')}`);
     console.log('AC-31 workbench chrome and settings checked');
     assert.deepEqual(await allRows(), [['leaf', false]], 'A child remains visible before loading its parent');
     await click('#load-more');
     await wait(`!!${q(row('other'))}`);
     assert.deepEqual(await allRows(), [['parent', false], ['leaf', true], ['other', false]]);
+    assert.equal(await js(`${q(row('parent'))}.parentElement.tagName`), 'UL');
+    assert.equal(await js(`${q(row('parent'))}.dataset.groupParent`), 'true');
+    assert.equal(await js(`getComputedStyle(${q(row('parent'))}).backgroundColor === getComputedStyle(${q(row('leaf'))}).backgroundColor`), true);
+    assert.equal(await js(`getComputedStyle(${q(fold('parent'))}).backgroundColor`), 'rgba(0, 0, 0, 0)');
     await start('leaf'); await drop(row('leaf'), false);
     await start('parent'); await drop(row('other'), false);
     assert.equal(await js(`!!${q('.task-grip')}`), false);
@@ -421,6 +657,8 @@ async function verify(BrowserWindow) {
     await js(`${q(fold('parent'))}.focus()`);
     if (await js(`${q(fold('parent'))}.getAttribute('aria-expanded') === 'true'`)) await key('Enter', 13);
     await wait(`${q(fold('parent'))}?.getAttribute('aria-expanded') === 'false' && !${q(row('leaf'))}`);
+    assert.equal(await js(`getComputedStyle(${q(fold('parent'))}).backgroundColor`), 'rgba(0, 0, 0, 0)');
+    assert.equal(await js(`getComputedStyle(${q(fold('parent'))}).outlineStyle`), 'solid');
     await selected('leaf');
     await js('fixture.refresh()');
     await delay(50);
@@ -529,19 +767,31 @@ async function verify(BrowserWindow) {
     await click('#discard-and-switch');
     await wait(`!${q('#task-detail')}`);
     assert.equal(await js('fixture.edits.length'), 2, 'Cancelling with a fresh confirmation must not write either draft');
-    await click('#view-today');
-    console.log('AC-31 starting compact Today checks');
+    await click('#filter-today');
+    console.log('AC-34 starting compact Today checks');
     await wait(`!!${q(`#today-due ${row('leaf')}[data-subtask]`)}`);
+    assert.equal(await js(`${q('#filter-today')}.getAttribute('aria-pressed')`), 'true');
     assert.deepEqual(await allRows(), [['other', false], ['leaf', true], ['leaf', false]], 'Today preserves each bucket');
     await click(`#today-due ${fold('other')}`);
     for (const width of [320, 560, 1120]) {
       await header(width);
       await wait(`${q('#inbox-heading')}.textContent === '今日关注'`);
+      await js(`${q('.inbox-pane')}.scrollTop = 0`);
+      await checkCreate();
+      await revealChip(projectDrop);
       await start('leaf');
       await drop(detach, true, true);
       await start('leaf');
       await drop(projectDrop, true, true);
     }
+    await revealChip('#filter-today');
+    await start('leaf');
+    await drop('#filter-today', false);
+    assert.equal(await js('fixture.projects.length'), 1, 'Today never classifies drops');
+    assert.equal(await js(`${q('#filter-today')}.getAttribute('aria-pressed')`), 'true');
+    await click('#filter-all');
+    await wait(`${q('#filter-all')}.getAttribute('aria-pressed') === 'true' && fixture.lastQueue.projectId === null`);
+    await click('#filter-today');
     await wait(`!${q(`#today-due ${row('leaf')}`)} && !!${q(`#today-followUp ${row('leaf')}`)}`);
     await click(`#today-due ${fold('other')}`);
     await click(`${row('other')} .capture-row`);
@@ -550,6 +800,7 @@ async function verify(BrowserWindow) {
     await wait(`!${q(row('leaf'))} && fixture.head('leaf').task.status === 'todo'`);
     const dashboard = '.dashboard-page .ptdash';
     const results = 'dialog.ptdash-dialog[open]';
+    const inlineResults = '.ptdash-inline-results';
     const search = '.ptdash-search button[type="submit"]';
     const type = '.ptdash-search select';
     const dashboardTitle = '.ptdash h1';
@@ -584,20 +835,29 @@ async function verify(BrowserWindow) {
     const searchFor = async (label, category = 'tasks') => {
       await changeSelect(`${type}:has(option[value="subtasks"])`, category);
       await click(search);
-      await wait(`!!${q(results)}`);
+      await wait(`!!${q(inlineResults)} && !${q(results)}`);
       if (label) await clickButton(label, '.ptdash-result-list');
     };
     const openEditor = async () => {
-      await wait(`!!${q('.ptdash-task-detail')} && !${q('#task-title')}`);
-      assert.match(await js(`${q('.ptdash-dialog-head')}.textContent`), /只读/);
+      await wait(`!!${q(`${results} .ptdash-task-detail`)} && !${q('#task-title')}`);
+      assert.match(await js(`${q(`${results} .ptdash-dialog-head`)}.textContent`), /只读/);
+      assert.equal(await js(`!!${q(`${inlineResults} .ptdash-result-list`)} && !${q(`${inlineResults} .ptdash-task-detail`)}`), true);
       await clickButton('在工作台编辑', results);
-      await wait(`!${q(results)} && !!${q('#back-to-dashboard')} && document.activeElement === ${q('#editor-heading')}`);
+      await wait(`!${q(inlineResults)} && !!${q('#back-to-dashboard')} && document.activeElement === ${q('#editor-heading')}`);
       assert.equal(await js(`getComputedStyle(${q('.list-column')}).display`), 'none');
       await header(320);
       await header(560);
       await header(1120);
     };
     await searchFor('Synthetic Other');
+    await wait(`!!${q(`${results} .ptdash-task-detail`)}`);
+    const detailWrites = await js('fixture.edits.length');
+    await key('n', 78, 2);
+    await key('s', 83, 2);
+    assert.equal(await js(`!!${q(results)} && !${q('#task-title')}`), true);
+    assert.equal(await js('fixture.edits.length'), detailWrites);
+    await js('fixture.requestTask("leaf", "stale-dataset")');
+    await wait(`document.body.innerText.includes('任务或关系已变化，未切换。') && !!${q(results)}`);
     await openEditor();
     await selected('other');
     const leafCheck = childStatus('Synthetic Leaf');
@@ -614,11 +874,11 @@ async function verify(BrowserWindow) {
     assert.match(await js(`${q('.ptdash-result-list')}.textContent`), /待办.*随父任务归档/);
     assert.equal(new Date(await js(`${q('.ptdash-result-list time')}.dateTime`)).getTime(),
       new Date(await js("fixture.head('other').completedAt")).getTime());
-    await clickButton('下一页', results);
+    await clickButton('下一页', inlineResults);
     await wait(`${q('.ptdash-result-list')}?.textContent.includes('Synthetic New Child')`);
     assert.match(await js(`${q('.ptdash-result-list')}.textContent`), /待办.*随父任务归档/);
     assert.equal(await js('fixture.history.at(-1).before'), '1');
-    await clickButton('上一页', results);
+    await clickButton('上一页', inlineResults);
     await clickButton('Synthetic Leaf', '.ptdash-result-list');
     await openEditor();
     await selected('leaf');
@@ -633,7 +893,7 @@ async function verify(BrowserWindow) {
     await wait(`fixture.head('other').task.status === 'todo' && !${q('#reopen-task')}`);
     await click('#back-to-dashboard');
     await wait(`!!${q(dashboard)}`);
-    await clickButton('返回主页', '.ptdash-page-head');
+    await click('[data-pane-back="dashboard"]');
     await wait(`document.activeElement.id === 'view-dashboard'`);
     await selected('other');
     await wait(`!!${q(`#today-due ${row('leaf')}`)}`);
@@ -649,12 +909,17 @@ async function verify(BrowserWindow) {
     await wait(`!!${q('#draft-warning')}`);
     assert.equal(await js(`!!${q(dashboard)}`), false, 'The dashboard entry may not discard an explicit draft');
     await click('#keep-editing');
+    await click(create);
+    await wait(`!!${q('#draft-warning')} && ${q('#task-detail')}.dataset.taskId === 'other'`);
+    await click('#keep-editing');
     await footer();
     await key('s', 83, 2);
     await wait(`fixture.edits.length === ${previousWrites + 1} && !${q('.detail-footer')}`);
     await click('#view-dashboard');
     await wait(`!!${q(dashboard)}`);
     await searchFor(null);
+    await click(dateButton);
+    await wait(`!!${q(results)} && !!${q(inlineResults)}`);
     await js('fixture.requestQuit("clean-dashboard")');
     await wait('fixture.quits.some(([token, response]) => token === "clean-dashboard" && response === "drained")');
     await js('fixture.cancelQuit("clean-dashboard")');
@@ -666,6 +931,6 @@ async function verify(BrowserWindow) {
     await click(windowAction('close'));
     await wait(`fixture.windowActions.at(-1) === 'close' && document.body.innerText.includes('窗口操作失败，请重试。')`);
     assert.deepEqual(await js('fixture.errors'), []);
-    console.log(`PT-028 workbench regressions and PT-029 AC-31 heading drops, chrome layout and routing passed (hidden Electron ${process.versions.electron}, Chromium ${process.versions.chrome})`);
+    console.log(`PT-028 workbench regressions and PT-029 AC-31/34 workbench layout, drops, search and routing passed (hidden Electron ${process.versions.electron}, Chromium ${process.versions.chrome})`);
   } finally { win.destroy(); }
 }

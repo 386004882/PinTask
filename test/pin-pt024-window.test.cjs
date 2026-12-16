@@ -15,7 +15,7 @@ async function harness(platform = 'win32', withScope = false) {
   let point = { x: 400, y: 420 }, displays = [main], now = 0, failShrink = false, nextLoad;
   const timers = new Set(), windows = [], hosts = [], menus = [], nativeShows = [], userCloses = [], rendererErrors = [];
   const scopePreviews = [];
-  const saved = new Map(), attachmentReads = [], clipboardWrites = [];
+  const saved = new Map(), attachmentReads = [], clipboardWrites = [], snapshots = [];
   class Window extends EventEmitter {
     constructor(options) {
       super();
@@ -108,7 +108,7 @@ async function harness(platform = 'win32', withScope = false) {
         const view = { closed: false, updates: [] };
         scopePreviews.push(view);
         return {
-          update: (labels, selected, painted) => { view.updates.push({ labels, selected }); painted(); },
+          update: (rows, selected, painted) => { view.updates.push({ rows, selected }); painted(); },
           close: () => { view.closed = true; },
         };
       } };
@@ -151,9 +151,18 @@ async function harness(platform = 'win32', withScope = false) {
       session: () => scope.session,
       projects: () => scope.projects,
       projectOf: id => scope.projectOf.get(id),
-      today: () => ({ due: scope.due.map(id => ({ id })), followUp: scope.followUp.map(id => ({ id })),
-        focus: scope.focus.map(id => ({ id })) }),
-    } : undefined);
+      todayIds: () => new Set([...scope.due, ...scope.followUp, ...scope.focus]),
+      countsByProject: ids => {
+        const open = new Set(ids), groups = new Map();
+        for (const [task, project] of scope.projectOf) {
+          const group = groups.get(project) ?? { opened: 0, total: 0 };
+          group.total++;
+          if (open.has(task)) group.opened++;
+          groups.set(project, group);
+        }
+        return groups;
+      },
+    } : undefined, () => snapshots.push(structuredClone(core.openSnapshot())));
   await core.initialize();
   const aim = (x, y) => { point = { x, y }; };
   function move(window, x, y, commit = true) {
@@ -167,7 +176,7 @@ async function harness(platform = 'win32', withScope = false) {
     core.endDrag(window.webContents, token, commit);
   }
   return { core, aim, move, timers, menus, nativeShows, windows, hosts, userCloses, rendererErrors, scope,
-    saved, attachmentReads, clipboardWrites, scopePreviews,
+    saved, attachmentReads, clipboardWrites, scopePreviews, snapshots,
     workbench: () => new Window({}),
     deferLoad() { const { promise, resolve } = Promise.withResolvers(); nextLoad = promise; return resolve; },
     addDisplay(display) { displays.push(display); },
@@ -199,6 +208,38 @@ async function harness(platform = 'win32', withScope = false) {
     },
   };
 }
+
+test('AC-33 hidden pins never show during load, and only lifetime or requested visibility changes are snapshotted', async () => {
+  const h = await harness('win32', true);
+  const id = 'hidden';
+  h.saved.set(id, [{ attachmentId: 'original', width: 500, height: 300, png: [1, 2, 3] }]);
+  const finish = h.deferLoad();
+  const opening = h.core.open({ id }, 'Hidden on startup', false);
+  const [hidden] = h.windows;
+  assert.deepEqual(h.snapshots, [[{ id, visibleRequested: false }]]);
+  assert.equal(hidden.options.show, false);
+  finish();
+  await opening;
+  assert.equal(hidden.isVisible(), false);
+  assert.deepEqual(h.nativeShows, []);
+  const visible = await h.open('visible');
+  const last = () => h.snapshots.at(-1);
+  assert.deepEqual(last(), [{ id, visibleRequested: false }, { id: 'visible', visibleRequested: true }]);
+  const writes = h.snapshots.length;
+  visible.emit('resize');
+  h.core.recover();
+  h.scope.projectOf.set('visible', 'synthetic-project');
+  h.core.applyScope({ kind: 'unclassified' });
+  assert.equal(visible.isVisible(), false);
+  assert.equal(last().at(-1).visibleRequested, true);
+  assert.equal(h.snapshots.length, writes);
+  h.core.controlAll('hide');
+  assert.equal(h.snapshots.length, writes + 1);
+  assert.deepEqual(last(), [{ id, visibleRequested: false }, { id: 'visible', visibleRequested: false }]);
+  h.core.closeAll();
+  assert.equal(h.snapshots.length, writes + 2);
+  assert.deepEqual(last(), []);
+});
 
 test('separate title chrome, renderer-only menu dispatch, and title visibility are pin-local', async () => {
   const h = await harness();
@@ -1382,18 +1423,25 @@ test('AC-29 ignores dismissed, hidden, replaced and stale dataset picker sources
 test('AC-32 Windows release preview shares native radio state and preserves hidden/closed pins without a host', async () => {
   const h = await harness('win32', true);
   const workbench = h.workbench(); // stays in the tray
+  h.saved.set('shown', ['original', 'extra'].map(attachmentId =>
+    ({ id: 'shown', attachmentId, width: 500, height: 300, png: [1, 2, 3] })));
   const shown = await h.open('shown');
   await h.open('manual');
   await h.open('closed');
   h.core.closeTask('closed');
   await h.core.toggleVisibility('manual');
   h.scope.projects = [{ id: 'B', name: 'B & R' }, { id: 'A', name: 'A' }];
+  h.scope.projectOf = new Map([['shown', 'B'], ['manual', null], ['closed', 'B'], ['no-image', null]]);
   const binding = 'CommandOrControl+Alt+Shift+G';
   let down = true;
   const press = () => h.core.switchScopeOnRelease(binding, () => down);
   press();
-  assert.deepEqual(structuredClone(h.scopePreviews[0].updates[0]),
-    { labels: ['全部', '今日关注', '未归类', 'B & R', 'A'], selected: 1 });
+  const rows = [
+    { label: '全部', opened: 2, total: 4 }, { label: '今日关注', opened: 0, total: 0 },
+    { label: '未归类', opened: 1, total: 2 }, { label: 'B & R', opened: 1, total: 2 },
+    { label: 'A', opened: 0, total: 0 },
+  ];
+  assert.deepEqual(structuredClone(h.scopePreviews[0].updates[0]), { rows, selected: 1 });
   h.advance(200);
   assert.equal(shown.isVisible(), true);
   down = false;
@@ -1404,6 +1452,8 @@ test('AC-32 Windows release preview shares native radio state and preserves hidd
   // Today → Unclassified → B → A → All, with no visible PinTask host.
   down = true;
   for (let i = 0; i < 4; i++) press();
+  assert.deepEqual(structuredClone(h.scopePreviews[1].updates[0].rows), rows,
+    'manually hidden and scope-filtered windows remain open in their own scopes');
   assert.deepEqual(h.scopePreviews[1].updates.map(update => update.selected), [2, 3, 4, 0]);
   assert.equal(h.menus.length, 0, 'Windows preview does not use a native menu loop');
   down = false;

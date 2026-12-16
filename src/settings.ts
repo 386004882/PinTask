@@ -469,7 +469,9 @@ export class SettingsService {
       // Ignore callbacks queued by a registration that was already released.
       if (this.recording || this.registered.get(accelerator)?.dispatch !== dispatch) return;
       const action = this.routes.get(accelerator);
-      if (!action || this.suppressDispatch()) return;
+      if (!action) return;
+      // The Windows scope preview is non-activating; only active shortcut recording should block it in Settings.
+      if (!(action === 'switchPinScope' && this.platform === 'win32') && this.suppressDispatch()) return;
       if (action === 'switchPinScope') this.handlers.switchPinScope?.(accelerator);
       else this.handlers[action]();
     };

@@ -1,11 +1,16 @@
-import type { PinScope } from './pin-scope';
+import type { PinScope, ScopeCounts } from './pin-scope';
 
 export const pinScopeLabel = '切换项目贴图';
 export type ScopeChoice = { label: string; scope: PinScope };
 export type ScopeSnapshot = { session: string; choices: readonly ScopeChoice[]; current: PinScope };
+export type ScopePreviewRow = Pick<ScopeChoice, 'label'> & ScopeCounts;
+type PreviewSnapshot = Omit<ScopeSnapshot, 'choices'> & { choices: readonly (ScopeChoice & ScopeCounts)[] };
 export type ScopeKeyState = () => boolean | null; // Any bound key down, or null if unavailable.
+export function logScopeFailure(error: unknown): void {
+  console.error('PinTask could not switch the pin visibility scope', error);
+}
 export type ScopePreview = {
-  update(labels: readonly string[], pending: number, shown: () => void): void;
+  update(rows: readonly ScopePreviewRow[], pending: number, shown: () => void): void;
   close(): void;
 };
 
@@ -43,20 +48,21 @@ type SwitchCycle = {
   releasedAt: number | null;
   deadline: number;
   stop: () => void;
+  fail: (error: unknown) => void;
 };
 
 export class PinScopeSwitch {
   private active: SwitchCycle | null = null;
 
   constructor(
-    private readonly open: (cancel: () => void) => ScopePreview,
+    private readonly open: (cancel: (error?: Error) => void) => ScopePreview,
     private readonly available: (session: string) => boolean,
     private readonly commit: (snapshot: ScopeSnapshot, scope: PinScope) => void,
     private readonly timing = clock,
   ) {}
 
   // A press is a registered non-repeat WM_HOTKEY, never an edge inferred from polling.
-  press(binding: string, snapshot: ScopeSnapshot, sample: ScopeKeyState): void {
+  press(binding: string, snapshot: PreviewSnapshot, sample: ScopeKeyState, fail = logScopeFailure): void {
     let cycle = this.active;
     if (cycle && (cycle.binding !== binding || !scopeSnapshotUnchanged(cycle.snapshot, snapshot) ||
         this.timing.now() >= cycle.deadline)) {
@@ -66,11 +72,15 @@ export class PinScopeSwitch {
     if (!snapshot.choices.length) return;
     try {
       if (!cycle) {
-        const preview = this.open(() => { if (this.active?.preview === preview) this.cancel(); });
+        const preview = this.open(error => {
+          if (this.active?.preview !== preview) return;
+          this.cancel();
+          if (error) fail(error);
+        });
         cycle = {
           binding, sample, snapshot, preview,
           pending: snapshot.choices.findIndex(choice => sameScope(choice.scope, snapshot.current)),
-          version: 0, shownAt: null, releasedAt: null, deadline: this.timing.now() + timeoutMs, stop: () => {},
+          version: 0, shownAt: null, releasedAt: null, deadline: this.timing.now() + timeoutMs, stop: () => {}, fail,
         };
         this.active = cycle;
         const started = cycle;
@@ -80,14 +90,14 @@ export class PinScopeSwitch {
       cycle.pending = (cycle.pending + 1) % snapshot.choices.length;
       cycle.shownAt = cycle.releasedAt = null;
       const version = ++cycle.version;
-      preview.update(snapshot.choices.map(choice => choice.label), cycle.pending, () => {
+      preview.update(snapshot.choices.map(({ label, opened, total }) => ({ label, opened, total })), cycle.pending, () => {
         if (this.active?.preview === preview && this.active.version === version) {
           this.active.shownAt = this.timing.now();
         }
       });
     } catch (error) {
       this.cancel();
-      console.error('PinTask scope preview could not open or update', error);
+      fail(error);
     }
   }
 
@@ -107,13 +117,20 @@ export class PinScopeSwitch {
     if (this.active !== cycle) return;
     try {
       const now = this.timing.now();
-      if (now >= cycle.deadline || !this.available(cycle.snapshot.session)) {
+      if (!this.available(cycle.snapshot.session)) {
         this.cancel();
         return;
       }
+      if (now >= cycle.deadline) {
+        this.cancel();
+        if (cycle.shownAt === null) cycle.fail(new Error('Scope preview did not acknowledge the selection'));
+        return;
+      }
       const down = cycle.sample();
-      if (down === null) this.cancel();
-      else if (down) cycle.releasedAt = null;
+      if (down === null) {
+        this.cancel();
+        cycle.fail(new Error('Scope shortcut release state is unavailable on this Windows desktop'));
+      } else if (down) cycle.releasedAt = null;
       else {
         cycle.releasedAt ??= now;
         // A quick tap can be released before load completes. Still show the last
@@ -125,7 +142,7 @@ export class PinScopeSwitch {
       }
     } catch (error) {
       this.cancel();
-      console.error('PinTask scope preview could not apply', error);
+      cycle.fail(error);
     }
   }
 }

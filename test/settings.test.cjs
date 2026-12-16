@@ -767,6 +767,19 @@ test('AC-32 non-Windows routes scope to the unchanged Electron fallback', t => {
   assert.deepEqual(scopeLifecycle, [switchPinScope]);
 });
 
+test('AC-33 Windows Settings foreground still permits scope switching except during shortcut recording', t => {
+  const { service, registered, safe, calls } = harness(t, [], true, { suppressDispatch: () => true });
+  registered.get(capture)();
+  safe.get(reopenPin)();
+  const queuedScope = safe.get(switchPinScope);
+  queuedScope();
+  assert.equal(service.setShortcutRecording(true), true);
+  queuedScope();
+  assert.equal(service.setShortcutRecording(false), true);
+  safe.get(switchPinScope)();
+  assert.deepEqual(calls, ['switchPinScope', 'switchPinScope']);
+});
+
 test('AC-29 a fixture without the new handler does not capture the key or block other settings', t => {
   const { service, registered } = harness(t, [], true, { scopeHandler: false });
   assert.equal(service.state.requested.shortcuts.switchPinScope, switchPinScope);

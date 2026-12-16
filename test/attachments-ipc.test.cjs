@@ -193,6 +193,7 @@ async function mainHarness(options = {}) {
         state() { return { selection: { current: { directory: { path: directory } } }, stage: 'active' }; }
         activeDirectory() { return directory; }
         checkedActiveDirectory() { assert.ok(lease); return directory; }
+        checkedActivePinSessionKey() { return 'a'.repeat(64); }
         canResumeSource() { return lease; }
       },
     },
@@ -203,7 +204,8 @@ async function mainHarness(options = {}) {
         return { kind: 'duplicate', id: 'recycled', pending: { id: 'duplicate-token' } };
       },
     },
-    './pins': { PinWindows: class { async initialize() {} summary() { return []; } } },
+    './pins': { PinWindows: class { async initialize() {} summary() { return []; } openSnapshot() { return []; } } },
+    './pin-session': { PinSession: class { load() { return []; } save() {} } },
     './project-order': { ProjectOrder: class {}, projectOrderFile: 'project-order.json' },
     './resident': { ResidentDesktop: class {
       state = {};
@@ -214,7 +216,7 @@ async function mainHarness(options = {}) {
     './settings': {
       SettingsService: class {
         constructor(_disk, _global, callbacks) { sequenceHandler = callbacks.capture; }
-        state = { requested: { shortcuts: {} }, active: { capture: null, togglePins: null } };
+        state = { requested: { shortcuts: {} }, active: { capture: null, togglePins: null }, unavailable: [] };
         start() {}
       },
       displayAccelerator: () => '',

@@ -127,6 +127,7 @@ async function mainHarness(t, options = {}) {
     async initialize() {}
     async open() {}
     summary() { return []; }
+    openSnapshot() { return []; }
     closeAll() {}
     closeTask() {}
     updateTitle() {}
@@ -1001,13 +1002,23 @@ test('PT-019 main refuses an offline selection, offers retry, and confirms expli
   // Seed the durable pointer with a real synthetic copy before loading the mocked main.
   const setup = async (profile, root) => {
     const { DataLocation } = require('../dist/data-location');
+    const { PinSession } = require('../dist/pin-session');
     const target = join(root, 'selected');
     const absent = join(root, 'offline');
     mkdirSync(profile); mkdirSync(target);
     const location = new DataLocation(profile);
     try {
-      location.open().createText({ title: 'Previous synthetic task', notes: '', sourceUrl: '' });
+      const database = location.open();
+      database.save({ id: 'same-task', ...syntheticPin, createdAt: '2026-01-01T00:00:00.000Z' });
+      options.sourceKey = location.checkedActivePinSessionKey();
+      new PinSession(profile, options.sourceKey).save([{ id: 'same-task', visibleRequested: false }]);
       await location.move(location.preflight(target), async () => {}, () => {});
+    } finally { location.close(); }
+    try {
+      assert.ok(location.open().hasCapture('same-task'));
+      options.targetKey = location.checkedActivePinSessionKey();
+      assert.notEqual(options.sourceKey, options.targetKey);
+      assert.deepEqual(new PinSession(profile, options.targetKey).load(), [], 'migration copy does not inherit source pins');
     } finally { location.close(); }
     renameSync(target, absent);
     Object.assign(options, { target, absent });
@@ -1029,28 +1040,81 @@ test('PT-019 main refuses an offline selection, offers retry, and confirms expli
   assert.equal(existsSync(options.absent), true);
   app.invoke(protocol.restartDataDirectory);
   assert.equal(app.quits, 1);
+  const { DataLocation } = require('../dist/data-location');
+  const { PinSession } = require('../dist/pin-session');
+  const previous = new DataLocation(state().selected);
+  try {
+    previous.open();
+    assert.equal(previous.checkedActivePinSessionKey(), options.sourceKey);
+    assert.deepEqual(new PinSession(state().selected, options.sourceKey).load(), [{ id: 'same-task', visibleRequested: false }]);
+  } finally { previous.close(); }
 });
 
 test('PT-019 main can retry after the same selected disk comes back without restarting or using the default database', async t => {
-  const options = { expectStartupError: true, async prepare(profile, root) {
+  const options = { expectStartupError: true, realPins: true, async prepare(profile, root) {
     const { DataLocation } = require('../dist/data-location');
+    const { PinSession } = require('../dist/pin-session');
     this.target = join(root, 'selected');
     this.absent = join(root, 'offline');
     mkdirSync(profile); mkdirSync(this.target);
     const location = new DataLocation(profile);
     try {
-      location.open().createText({ title: 'Reconnected', notes: '', sourceUrl: '' });
+      const database = location.open();
+      database.save({ id: 'retry-pin', ...syntheticPin, createdAt: '2026-01-01T00:00:00.000Z' });
+      database.updateTask('retry-pin', { title: 'Reconnected', notes: '', sourceUrl: '' });
       await location.move(location.preflight(this.target), async () => {}, () => {});
+    } finally { location.close(); }
+    try {
+      location.open();
+      new PinSession(profile, location.checkedActivePinSessionKey()).save([{ id: 'retry-pin', visibleRequested: false }]);
     } finally { location.close(); }
     renameSync(this.target, this.absent);
   } };
   const app = await mainHarness(t, options);
   assert.equal(app.invoke(protocol.readPrototypeState).status, 'storage-error');
+  assert.equal(app.windows.length, 1, 'offline selected DB does not open pin windows');
   renameSync(options.absent, options.target);
   assert.equal(app.invoke(protocol.retryDataDirectory).kind, 'opened');
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(app.invoke(protocol.readPrototypeState).dataLocation.effective, options.target);
+  assert.deepEqual({ ...app.invoke(protocol.readPrototypeState).pinStatuses }, { 'retry-pin': 'hidden' });
+  assert.equal(app.nativeShows.length, 0);
   assert.equal(app.invoke(protocol.readTasks, 'all', null).items[0].title, 'Reconnected');
   assert.equal(app.quits, 0);
+});
+
+test('AC-33 cancelled or failed in-place restore preserves the open-pin snapshot, but successful restore invalidates it', async t => {
+  const options = { confirmRestore: 0, realPins: true, prepare(profile) {
+    const { DataLocation } = require('../dist/data-location');
+    mkdirSync(profile);
+    const location = new DataLocation(profile);
+    try {
+      const database = location.open();
+      database.save({ id: 'restored-pin', ...syntheticPin, createdAt: '2026-01-01T00:00:00.000Z' });
+      this.binding = location.checkedActivePinSessionKey();
+      this.backup = join(profile, 'fixture-backup.sqlite');
+      database.exportBackup(this.backup);
+    } finally { location.close(); }
+  } };
+  const app = await mainHarness(t, options);
+  const { PinSession } = require('../dist/pin-session');
+  await app.invoke(protocol.toggleTaskPin, 'restored-pin');
+  await app.invoke(protocol.toggleTaskPinVisibility, 'restored-pin');
+  const snapshot = () => new PinSession(join(app.appData, 'PinTask-v03-R6'), options.binding).load();
+  options.openDialog = { canceled: false, filePaths: [options.backup] };
+  assert.equal((await app.invoke('pintask:restore-backup')).kind, 'cancelled');
+  assert.deepEqual(snapshot(), [{ id: 'restored-pin', visibleRequested: false }]);
+  options.confirmRestore = 1;
+  options.openDialog.filePaths = [`${options.backup}.missing`];
+  await assert.rejects(app.invoke('pintask:restore-backup'));
+  assert.deepEqual(snapshot(), [{ id: 'restored-pin', visibleRequested: false }]);
+  const epoch = app.invoke(protocol.readTaskEditor, 'restored-pin').epoch;
+  assert.equal(app.windows.at(-1).isDestroyed(), false);
+  options.openDialog.filePaths = [options.backup];
+  assert.equal((await app.invoke('pintask:restore-backup')).kind, 'restored');
+  assert.equal(app.windows.at(-1).isDestroyed(), true);
+  assert.deepEqual(snapshot(), []);
+  assert.notEqual(app.invoke(protocol.readTaskEditor, 'restored-pin').epoch, epoch);
 });
 
 test('v0.3.5 uses a distinct default profile, desktop settings and fresh database', async t => {

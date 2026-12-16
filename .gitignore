@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+release-candidates/
 *.sqlite
 *.sqlite-*
 inbox.js

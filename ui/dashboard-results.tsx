@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   CompletionRecord, EditorSnapshot, HistoryCategory, HistoryQuery, Project, TaskAttachment, TaskDetail,
 } from '../src/protocol';
@@ -111,10 +111,65 @@ function TaskSnapshot({ record, snapshot, projects, onOpenTask }: {
   </div>;
 }
 
-export function DashboardResults({ criteria, projects, opener, onClose, onOpenTask }: {
-  criteria: DashboardCriteria; projects: readonly Project[]; opener: HTMLElement; onClose: () => void;
-  onOpenTask?: (record: CompletionRecord) => void;
+export type DashboardResultSelection = { record: CompletionRecord; opener: HTMLButtonElement };
+type DialogOrigin = { opener: HTMLButtonElement; onClose: () => void };
+
+function DashboardDialog({ opener, onClose, onReturn, headingId, descriptionId, children }: DialogOrigin & {
+  onReturn?: () => void; headingId: string; descriptionId: string; children: ReactNode;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (node && !node.open) node.showModal();
+  }, []);
+
+  return <dialog className="ptdash-dialog" ref={dialog} aria-labelledby={headingId} aria-describedby={descriptionId}
+    onCancel={event => {
+      if (onReturn) {
+        event.preventDefault();
+        onReturn();
+      }
+    }}
+    onClose={event => {
+      if (event.currentTarget.open) return;
+      onClose();
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    }}>
+    {children}
+  </dialog>;
+}
+
+function CloseDialogButton() {
+  return <button type="button" onClick={event => event.currentTarget.closest('dialog')?.close()}>关闭</button>;
+}
+
+export function DashboardSearchDetail({ record, projects, onOpenTask, ...origin }: DialogOrigin & {
+  record: CompletionRecord; projects: readonly Project[]; onOpenTask?: (record: CompletionRecord) => void;
+}) {
+  const headingId = useId();
+  const descriptionId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
+  return <DashboardDialog {...origin} headingId={headingId} descriptionId={descriptionId}>
+    <header className="ptdash-dialog-head">
+      <div>
+        <h2 id={headingId} ref={heading} tabIndex={-1}>任务详情</h2>
+        <p id={descriptionId} className="ptdash-subtle">历史任务 · 只读</p>
+      </div>
+      <CloseDialogButton />
+    </header>
+    <div className="ptdash-dialog-body">
+      <ReadOnlyTask record={record} projects={projects} onOpenTask={onOpenTask} />
+    </div>
+  </DashboardDialog>;
+}
+
+export function DashboardResults({ criteria, projects, dateDialog, onSelect, onOpenTask }: {
+  criteria: DashboardCriteria; projects: readonly Project[];
+} & (
+  { dateDialog: DialogOrigin; onOpenTask?: (record: CompletionRecord) => void; onSelect?: never }
+  | { onSelect: (selection: DashboardResultSelection) => void; dateDialog?: never; onOpenTask?: never }
+)) {
   const [location, setLocation] = useState<{ index: number; cursors: (string | null)[] }>({ index: 0, cursors: [null] });
   const [detail, setDetail] = useState<CompletionRecord | null>(null);
   const before = location.cursors[location.index];
@@ -124,68 +179,67 @@ export function DashboardResults({ criteria, projects, opener, onClose, onOpenTa
   const page = result.state === 'ready' ? result.value : null;
   const headingId = useId();
   const descriptionId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const returnTo = useRef<{ index: number; scroll: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => { if (node?.open) node.close(); };
-  }, []);
+  const isModal = !!dateDialog;
 
   useLayoutEffect(() => {
     if (detail || !returnTo.current) {
-      if (body.current) body.current.scrollTop = 0;
-      heading.current?.focus({ preventScroll: true });
+      if (isModal && body.current) body.current.scrollTop = 0;
+      heading.current?.focus({ preventScroll: isModal });
     } else {
       const { index, scroll } = returnTo.current;
       returnTo.current = null;
-      if (body.current) body.current.scrollTop = scroll;
+      if (isModal && body.current) body.current.scrollTop = scroll;
       (body.current?.querySelector<HTMLButtonElement>(`[data-result-index="${index}"]`)
-        ?? heading.current)?.focus({ preventScroll: true });
+        ?? heading.current)?.focus({ preventScroll: isModal });
     }
-  }, [detail]);
-  useLayoutEffect(() => { if (body.current) body.current.scrollTop = 0; }, [location.index]);
+  }, [detail, isModal]);
+  useLayoutEffect(() => { if (isModal && body.current) body.current.scrollTop = 0; }, [location.index, isModal]);
 
-  function close() {
-    dialog.current?.close();
-    if (opener.isConnected) opener.focus({ preventScroll: true });
-    onClose();
+  function pageFocus() {
+    if (!isModal) heading.current?.focus();
   }
   function next() {
     const cursor = page?.nextCursor;
     if (cursor === null || cursor === undefined) return;
-    setLocation(({ index, cursors }) => ({ index: index + 1, cursors: [...cursors.slice(0, index + 1), cursor] }));
+    pageFocus();
+    setLocation(current => current.index !== location.index ? current : {
+      index: current.index + 1, cursors: [...current.cursors.slice(0, current.index + 1), cursor],
+    });
   }
   function previous() {
+    if (location.index === 0) return;
+    pageFocus();
     setLocation(current => current.index === 0 ? current : { ...current, index: current.index - 1 });
   }
 
-  return <dialog className="ptdash-dialog" ref={dialog} aria-labelledby={headingId} aria-describedby={descriptionId}
-    onCancel={event => {
-      event.preventDefault();
-      if (detail) setDetail(null);
-      else close();
-    }}>
-    <header className="ptdash-dialog-head">
+  const returnButton = <button type="button" onClick={() => setDetail(null)}>返回结果</button>;
+  const results = <>
+    <header className={isModal ? 'ptdash-dialog-head' : 'ptdash-inline-head'}>
       <div>
         <h2 id={headingId} ref={heading} tabIndex={-1}>{detail ? '任务详情' : criteria.title}</h2>
         <p id={descriptionId} className="ptdash-subtle">{detail ? '历史任务 · 只读' : criteria.description}</p>
       </div>
-      <button type="button" onClick={close}>关闭</button>
+      {isModal && <CloseDialogButton />}
     </header>
-    <div className="ptdash-dialog-body" ref={body}>
+    <div className={isModal ? 'ptdash-dialog-body' : undefined} ref={body}>
       {detail ? <ReadOnlyTask key={detail.id} record={detail} projects={projects} onOpenTask={onOpenTask} /> : <>
         {result.state === 'loading' && <p role="status" className="ptdash-subtle">正在读取历史记录…</p>}
-        {result.state === 'error' && <ReadFailure retry={retry}>无法读取历史记录。</ReadFailure>}
+        {result.state === 'error' && <ReadFailure retry={() => {
+          heading.current?.focus({ preventScroll: isModal });
+          retry();
+        }}>无法读取历史记录。</ReadFailure>}
         {page && (page.items.length ? <ul className="ptdash-result-list">
           {page.items.map((item, index) => <li key={item.id}>
-            <button type="button" data-result-index={index} onClick={() => {
-              returnTo.current = { index, scroll: body.current?.scrollTop ?? 0 };
-              setDetail(item);
-            }}>
+            <button type="button" data-result-index={index} aria-haspopup={isModal ? undefined : 'dialog'}
+              onClick={event => {
+                if (isModal) {
+                  returnTo.current = { index, scroll: body.current?.scrollTop ?? 0 };
+                  setDetail(item);
+                } else onSelect?.({ record: item, opener: event.currentTarget });
+              }}>
               <strong>{displayTitle(item.title)}</strong>
               <span className="ptdash-result-meta">
                 <span>{taskStatus[item.status]}</span>
@@ -198,8 +252,8 @@ export function DashboardResults({ criteria, projects, opener, onClose, onOpenTa
         </p>)}
       </>}
     </div>
-    <footer className="ptdash-dialog-foot">
-      {detail ? <button type="button" onClick={() => setDetail(null)}>返回结果</button> : <>
+    <footer className={isModal ? 'ptdash-dialog-foot' : 'ptdash-inline-foot'}>
+      {detail ? returnButton : <>
         <p role="status" className="ptdash-subtle">第 {location.index + 1} 页{page && ` · 共 ${page.total} 条`}</p>
         <div className="ptdash-actions" aria-label="结果翻页" role="group">
           <button type="button" aria-disabled={location.index === 0} onClick={previous}>上一页</button>
@@ -207,5 +261,12 @@ export function DashboardResults({ criteria, projects, opener, onClose, onOpenTa
         </div>
       </>}
     </footer>
-  </dialog>;
+  </>;
+
+  return dateDialog ? <DashboardDialog {...dateDialog} headingId={headingId} descriptionId={descriptionId}
+    onReturn={detail ? () => setDetail(null) : undefined}>
+    {results}
+  </DashboardDialog> : <section className="ptdash-inline-results" aria-labelledby={headingId} aria-describedby={descriptionId}>
+    {results}
+  </section>;
 }

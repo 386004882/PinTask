@@ -301,7 +301,7 @@ function inbox(t, { hierarchy = false, completedParent = false } = {}) {
   }
   const listeners = new Map();
   const window = {
-    pinTask, setInterval() {}, clearInterval() {}, matchMedia: () => ({ matches: false }),
+    pinTask, innerWidth: 1060, setInterval() {}, clearInterval() {}, matchMedia: () => ({ matches: false }),
     addEventListener(name, callback, capture = false) {
       const key = `${name}:${capture}`;
       if (!listeners.has(key)) listeners.set(key, new Set());
@@ -643,6 +643,8 @@ test('AC-30 uses the draft fence, preserves workbench selection and filters, and
   await ui.settle();
   ui.target('nav-item flat', { 'data-project-id': 'alpha' }).props.onClick();
   await ui.settle();
+  ui.byId('toggle-task-search').props.onClick();
+  ui.render();
   ui.byId('task-search').props.onChange({ target: { value: '来源' } });
   ui.render();
   ui.target('queue-filters').props.onSubmit({ preventDefault() {} });
@@ -876,23 +878,81 @@ test('PT-027 keeps the focusable row move menu working without dragging', async 
   assert.deepEqual(ui.changes[0].target, { kind: 'project', projectId: 'beta' });
 });
 
-test('PT-027 Today stays global and can drop on Unassigned with the sidebar collapsed', async t => {
+test('AC-34 Today stays global and can switch views or drop on Unassigned with the sidebar collapsed', async t => {
   const ui = inbox(t);
   await ui.settle();
-  ui.byId('view-today').props.onClick();
+  ui.byId('filter-today').props.onClick();
   await ui.settle();
   ui.target('workspace-toggle icon-button').props.onClick();
   ui.render();
-  assert.equal(ui.target('project-chips'), undefined);
+  assert.ok(ui.target('project-chips'));
+  assert.equal(ui.byId('filter-today').props['aria-pressed'], true);
+  assert.equal(ui.byId('filter-all').props['aria-pressed'], false);
+  const reads = ui.reads.length;
+  ui.start();
+  ui.move(ui.byId('filter-today'));
+  assert.equal(ui.byId('filter-today').props['data-task-drop-key'], undefined);
+  ui.release(ui.byId('filter-today'));
+  await ui.settle();
+  assert.equal(ui.changes.length, 0);
   ui.start();
   const unassigned = ui.target('project-chip', { title: '未归类' });
   assert.ok(unassigned);
   ui.release(unassigned);
   await ui.settle();
   assert.equal(ui.byId('inbox-heading').props.children, '今日关注');
-  assert.equal(ui.target('project-chips'), undefined);
+  assert.ok(ui.target('project-chips'));
   assert.equal(ui.changes.length, 1);
   assert.deepEqual(ui.changes[0].target, { kind: 'project', projectId: null });
+  assert.equal(ui.reads.length, reads, 'Today never reads the filtered queue');
+  ui.byId('filter-all').props.onClick();
+  await ui.settle();
+  assert.equal(ui.byId('filter-all').props['aria-pressed'], true);
+  assert.equal(ui.reads.at(-1).projectId, null);
+  ui.byId('filter-today').props.onClick();
+  await ui.settle();
+  ui.target('project-chip', { title: '乙项目' }).props.onClick();
+  await ui.settle();
+  assert.equal(ui.reads.at(-1).projectId, 'beta');
+  assert.equal(ui.byId('filter-today').props['aria-pressed'], false);
+});
+
+test('AC-34 task search disclosure keeps applied search and filters across Today', async t => {
+  const ui = inbox(t);
+  await ui.settle();
+  const search = () => ui.byId('toggle-task-search');
+  const searchField = () => ui.byId('task-search-field');
+  const form = () => ui.target('queue-filters');
+  assert.equal(search().props['aria-expanded'], false);
+  assert.equal(searchField().props.hidden, true);
+  search().props.onClick();
+  ui.render();
+  assert.equal(searchField().props.hidden, false);
+  ui.byId('task-search').props.onChange({ target: { value: '来源' } });
+  ui.find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  ui.render();
+  form().props.onSubmit({ preventDefault() {} });
+  await ui.settle();
+  const committed = { text: '来源', highOnly: true, waitingOnly: false };
+  assert.deepEqual(ui.reads.at(-1).filters, committed);
+  const count = ui.reads.length;
+  ui.byId('task-search').props.onChange({ target: { value: '待应用' } });
+  ui.render();
+  search().props.onClick();
+  ui.render();
+  assert.equal(ui.reads.length, count, 'Closing the disclosure does not apply pending text');
+  assert.equal(searchField().props.hidden, true);
+  assert.equal(search().props['data-search-active'], true);
+  assert.match(search().props['aria-label'], /来源/);
+  ui.byId('filter-today').props.onClick();
+  await ui.settle();
+  assert.equal(search(), undefined);
+  ui.byId('filter-all').props.onClick();
+  await ui.settle();
+  assert.deepEqual(ui.reads.at(-1).filters, committed);
+  search().props.onClick();
+  ui.render();
+  assert.equal(ui.byId('task-search').props.value, '待应用');
 });
 
 test('PT-027 passes the settings tools in three slots without changing action IDs', async t => {

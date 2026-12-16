@@ -226,12 +226,19 @@ test('AC-25 hides unfinished children only while their parent is live and done',
     for (const bucket of [due, followUp, focus]) {
       assert.deepEqual(bucket.map(({ id }) => id), hidden ? [control] : [control, todo, waiting]);
     }
+    assert.deepEqual(store.todayScopeTaskIds(), new Set([...due, ...followUp, ...focus].map(({ id }) => id)));
   };
   checkPending(false, true);
 
   now = '2026-03-08T12:01:00.000Z';
   store.completeTask(parent);
   checkPending(true);
+  const open = [waiting, done, done, control, 'missing'];
+  assert.deepEqual(store.pinScopeCountsByProject(open), new Map([
+    [parentProject, { opened: 0, total: 1 }],
+    [childProject, { opened: 3, total: 3 }],
+    [null, { opened: 0, total: 1 }],
+  ]));
   const completed = history();
   assert.equal(completed.total, 2);
   assert.equal(completed.items[0].id, parent);
@@ -247,6 +254,10 @@ test('AC-25 hides unfinished children only while their parent is live and done',
   store.completeTask(parent);
   const recycled = store.changeRecycle('recycle', store.taskTarget(parent));
   assert.equal(recycled.kind, 'recycled');
+  assert.deepEqual(store.pinScopeCountsByProject([...open, parent]), new Map([
+    [childProject, { opened: 3, total: 3 }],
+    [null, { opened: 0, total: 1 }],
+  ]));
   checkPending(false);
   assert.deepEqual(history().items, [independentEvent]);
   assert.equal(store.changeRecycle('restore', recycled.target).kind, 'restored');

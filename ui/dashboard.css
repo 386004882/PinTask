@@ -11,11 +11,11 @@
   --ptdash-green-3: color-mix(in srgb, var(--ptdash-green) 40%, var(--ptdash-paper));
   --ptdash-green-4: color-mix(in srgb, var(--ptdash-green) 61%, var(--ptdash-paper));
   container-type: inline-size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   block-size: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  scroll-padding-block-start: 64px;
   background: var(--ptdash-surface);
   color: var(--ptdash-ink);
   font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -23,12 +23,11 @@
 
 .ptdash :is(h1, h2, h3, h4, p, dl, dd, ul, figure) { margin: 0; overflow-wrap: anywhere; }
 .ptdash :is(h1, h2, h3, h4, p) { text-wrap: pretty; }
-.ptdash h1 { font-size: 24px; font-weight: 600; line-height: 1.25; }
 .ptdash h2 { font-size: 16px; font-weight: 600; }
 .ptdash :is(h3, h4) { font-size: 14px; font-weight: 600; }
 .ptdash .ptdash-subtle { color: var(--ptdash-muted); font-size: 13px; }
 .ptdash .ptdash-error { color: var(--ptdash-error); }
-.ptdash :is(button, input, select) {
+.ptdash :is(button, input, select):where(:not(.pane-back)) {
   min-width: 0;
   min-height: 32px;
   padding: 4px 8px;
@@ -39,7 +38,7 @@
   font: inherit;
 }
 .ptdash button { cursor: pointer; }
-.ptdash button:hover:not(:disabled, [aria-disabled="true"]) {
+.ptdash button:hover:not(.pane-back, :disabled, [aria-disabled="true"]) {
   background-color: var(--ptdash-green-1);
   border-color: var(--ptdash-green);
 }
@@ -57,23 +56,8 @@
 .ptdash .ptdash-submit { background: var(--ptdash-ink); color: var(--ptdash-paper); border-color: var(--ptdash-ink); }
 .ptdash .ptdash-submit:hover:not(:disabled) { background: #444; border-color: #444; color: var(--ptdash-paper); }
 .ptdash-width { width: min(100%, 1120px); margin-inline: auto; padding-inline: 16px; }
-.ptdash-page-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  border-bottom: 1px solid var(--ptdash-line);
-  background: var(--ptdash-paper);
-}
-.ptdash-page-head > div {
-  min-height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-block: 8px;
-}
-.ptdash-page-head button { flex: none; }
-.ptdash-content { display: grid; gap: 16px; padding-block: 16px 24px; }
+.ptdash-scroll { grid-row: 2; min-width: 0; overflow: auto; scroll-padding-block: 4px; }
+.ptdash-content { display: grid; gap: 16px; padding-block: 8px 24px; }
 .ptdash-overview, .ptdash-panel { display: grid; gap: 8px; min-width: 0; align-content: start; }
 .ptdash-panel {
   padding: 16px;
@@ -196,6 +180,14 @@
 .ptdash-search label { display: grid; min-width: 0; gap: 4px; }
 .ptdash-search :is(input, select) { width: 100%; }
 .ptdash-search-wide { grid-column: 1 / -1; }
+.ptdash-inline-results { display: grid; gap: 12px; border-top: 1px solid var(--ptdash-line); padding-top: 12px; }
+.ptdash-inline-head, .ptdash-inline-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 
 .ptdash-dialog {
   width: min(640px, calc(100% - 32px));

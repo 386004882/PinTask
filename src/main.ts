@@ -41,6 +41,7 @@ import { importTaskImages, pastedTaskImage } from './task-image-input';
 import { readWindowsTaskClipboard } from './windows-task-clipboard';
 import { copyStoredImage } from './image-clipboard';
 import { validateDashboardYear } from './dashboard';
+import { PinSession } from './pin-session';
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 const appData = app.getPath('appData');
@@ -78,6 +79,8 @@ let dataFrozen = false;
 let restartNeeded = false;
 let dataMessage = '';
 const dataLocation = new DataLocation(profilePath, appData);
+let pinSession: PinSession | null = null;
+let pinLayoutTimer: ReturnType<typeof setTimeout> | null = null;
 let lastBackupAt: string | null = null;
 const projectOrder = new ProjectOrder(join(profilePath, projectOrderFile));
 let settingsEditing = false;
@@ -98,8 +101,11 @@ const pins = new PinWindows(
     session: () => operationReady() ? store?.readEditor(null).epoch ?? null : null,
     projects: () => projectOrder.list(store!.projects('creation')),
     projectOf: id => store!.taskTarget(id) ? store!.getTaskPlan(id).projectId : undefined,
-    today: () => store!.today(),
+    todayIds: () => store!.todayScopeTaskIds(),
+    countsByProject: ids => store!.pinScopeCountsByProject(ids),
   },
+  saveOpenPins,
+  schedulePinLayoutSave,
 );
 const resident = new ResidentDesktop(
   () => store, () => window, requestQuit,
@@ -129,7 +135,10 @@ const settings = new SettingsService(
       if (!operationReady()) return;
       const native = nativeGlobalShortcuts;
       if (process.platform !== 'win32') pins.openScopePicker(window);
-      else if (native) pins.switchScopeOnRelease(accelerator, () => native.scopeKeysDown(accelerator));
+      else if (native) pins.switchScopeOnRelease(accelerator, () => native.scopeKeysDown(accelerator), error => {
+        console.error('PinTask could not switch the pin visibility scope', error);
+        resident.hint('无法切换项目贴图，本次未应用。可用贴图右键菜单切换。');
+      });
     },
     cancelPinScope: () => pins.cancelScopeSwitch(),
   },
@@ -297,6 +306,54 @@ function openSelected(): void {
   }
 }
 
+function clearPinLayoutTimer(): void {
+  if (pinLayoutTimer) clearTimeout(pinLayoutTimer);
+  pinLayoutTimer = null;
+}
+
+function schedulePinLayoutSave(): void {
+  clearPinLayoutTimer();
+  if (!pinSession) return;
+  pinLayoutTimer = setTimeout(saveOpenPins, 300);
+  pinLayoutTimer.unref();
+}
+
+function saveOpenPins(): void {
+  clearPinLayoutTimer();
+  if (!pinSession) return;
+  try { pinSession.save(pins.openSnapshot(true)); }
+  catch (error) { console.error('PinTask could not save the open-pin session', error); }
+}
+
+function stopSavingOpenPins(): void {
+  saveOpenPins();
+  pinSession = null;
+}
+
+function restoreOpenPins(): void {
+  const database = store;
+  if (!database || pinSession || quitting) return;
+  try {
+    const session = new PinSession(profilePath, dataLocation.checkedActivePinSessionKey());
+    try {
+      // Register every eligible window before allowing callbacks to replace the
+      // snapshot. Renderer loading and visibility follow the normal open path.
+      for (const { id, visibleRequested, layout } of session.loadWithLayout()) {
+        try {
+          const task = database.getTask(id);
+          if (!task || !database.hasCapture(id)) continue;
+          void pins.open({ id }, task.title, visibleRequested, layout).catch(error => {
+            if (!quitting) console.error('PinTask could not restore an open pin', error);
+          });
+        } catch (error) { console.error('PinTask could not resolve a saved pin', error); }
+      }
+    } finally {
+      pinSession = session;
+      saveOpenPins();
+    }
+  } catch (error) { console.error('PinTask could not read the open-pin session', error); }
+}
+
 function requirePrototype(event: IpcMainInvokeEvent): void {
   const frame = event.senderFrame;
   if (!window || window.isDestroyed() || event.sender !== window.webContents ||
@@ -398,6 +455,7 @@ async function openWindow(): Promise<void> {
     settingsEditing = false;
     settings.stop();
     window = null;
+    stopSavingOpenPins();
     pins.closeAll();
     app.quit();
   });
@@ -445,6 +503,7 @@ async function openWindow(): Promise<void> {
     } catch (error) { console.error('PinTask non-repeating global shortcuts unavailable', error); }
   }
   settings.start();
+  restoreOpenPins();
   await current.loadFile(join(__dirname, '..', 'ui', 'index.html'));
 }
 
@@ -821,7 +880,11 @@ async function start(): Promise<void> {
     requirePrototype(event); noArguments(args);
     if (!operationReady() || store) throw new Error('当前不需要重试打开。');
     openSelected();
-    if (store) { taskRevision++; resident.check(); }
+    if (store) {
+      restoreOpenPins();
+      taskRevision++;
+      resident.check();
+    }
     dataChanged();
     return { kind: store ? 'opened' : 'failed', message: dataMessage || '已重新打开所选数据库。' };
   });
@@ -1095,11 +1158,24 @@ async function start(): Promise<void> {
           detail: `当前数据会先保留一致的 pre-restore 副本。不支持旧版本备份；损坏或不兼容的备份将被拒绝。\n${choice.filePaths[0]}`,
         });
         if (answer.response !== 1) return { kind: 'cancelled', message: '已取消恢复，原数据未改变。' };
-        database.restoreBackup(choice.filePaths[0]);
+        // Backup restore replaces contents, not the DataLocation file identity.
+        // Clear the old generation before committing; on failure the old windows
+        // still belong to the old data and can be snapshotted again.
+        const session = pinSession ?? new PinSession(profilePath, dataLocation.checkedActivePinSessionKey());
+        session.clear();
+        clearPinLayoutTimer();
+        pinSession = null;
+        try { database.restoreBackup(choice.filePaths[0]); }
+        catch (error) {
+          pinSession = session;
+          saveOpenPins();
+          throw error;
+        }
         lastClosedPin = null;
         duplicateCapture = null;
+        try { pins.closeAll(); }
+        finally { pinSession = session; }
         resident.reset();
-        pins.closeAll();
         pins.resetScope?.();
         showLatest(database.latest());
         status = 'ready';
@@ -1341,6 +1417,10 @@ async function start(): Promise<void> {
 
   await openWindow();
   resident.start();
+  if (process.platform === 'win32' && settings.state.unavailable.includes('switchPinScope')) {
+    const key = displayAccelerator(settings.state.requested.shortcuts.switchPinScope, process.platform);
+    resident.hint(`「切换项目贴图」快捷键 ${key} 未注册。按键可能被占用，或 Windows 快捷键不可用；请在设置中检查。`);
+  }
 }
 
 if (!profileAvailable || !app.requestSingleInstanceLock()) {
@@ -1358,12 +1438,14 @@ if (!profileAvailable || !app.requestSingleInstanceLock()) {
       return;
     }
     quitting = true;
+    stopSavingOpenPins();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => {
     lastClosedPin = null;
     settings.stop();
     resident.stop();
+    stopSavingOpenPins();
     pins.closeAll();
     dataLocation.close();
     store = null;

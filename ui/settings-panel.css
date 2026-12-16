@@ -1,19 +1,49 @@
+.pane-back-slot:empty { display: none; }
+.pane-back-slot { flex: none; }
+.pane-back {
+  display: inline-grid;
+  place-items: center;
+  justify-self: start;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  -webkit-app-region: no-drag;
+}
+
+:is(.ptdash, .settings-scroll) > .pane-back {
+  grid-row: 1;
+  margin: 8px 0 0 8px;
+}
+
+.pane-back svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .settings-scroll {
   --settings-width: 800px;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
 
 .settings-scroll-body {
+  grid-row: 2;
   min-width: 0;
   width: 100%;
   max-width: none;
+  padding-block-start: 8px;
   padding-inline: max(var(--detail-pad), calc((100% - var(--settings-width)) / 2 + var(--detail-pad)));
   overflow: auto;
 }
 
 .settings-apply-bar {
+  grid-row: 3;
   min-width: 0;
   border-top: 1px solid var(--line);
   background: var(--paper);

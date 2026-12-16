@@ -1,13 +1,13 @@
 import { BrowserWindow, screen, type Display, type Point, type Rectangle } from 'electron';
 import { join } from 'node:path';
-import { pinScopeLabel, type ScopePreview } from './pin-scope-switch';
+import { pinScopeLabel, type ScopePreview, type ScopePreviewRow } from './pin-scope-switch';
 
 const renderScope = 'pin-scope:render';
 const scopeShown = 'pin-scope:shown';
 
 export function scopePreviewBounds(cursor: Point, area: Rectangle, count: number): Rectangle {
   const width = Math.min(280, area.width);
-  const height = Math.min(64 + count * 28, 344, area.height);
+  const height = Math.min(42 + count * 28, 344, area.height);
   const x = cursor.x + 12 + width <= area.x + area.width ? cursor.x + 12 : cursor.x - width - 12;
   const y = cursor.y + 16 + height <= area.y + area.height ? cursor.y + 16 : cursor.y - height - 12;
   return {
@@ -22,7 +22,7 @@ function showInactive(window: BrowserWindow): void {
   if (!window.isVisible()) throw new Error('Scope preview not visible');
 }
 
-export function openScopePreview(cancel: () => void, reveal = showInactive): ScopePreview {
+export function openScopePreview(cancel: (error?: Error) => void, reveal = showInactive): ScopePreview {
   const cursor = screen.getCursorScreenPoint();
   const { id, workArea: area } = screen.getDisplayNearestPoint(cursor);
   const window = new BrowserWindow({
@@ -37,9 +37,9 @@ export function openScopePreview(cancel: () => void, reveal = showInactive): Sco
     },
   });
   let closed = false, loaded = false, revealed = false, version = 0;
-  let pending: { labels: readonly string[]; selected: number; shown: () => void } | null = null;
+  let pending: { rows: readonly ScopePreviewRow[]; selected: number; shown: () => void } | null = null;
   const send = () => {
-    if (loaded && pending && !closed) window.webContents.send(renderScope, version, pending.labels, pending.selected);
+    if (loaded && pending && !closed) window.webContents.send(renderScope, version, pending.rows, pending.selected);
   };
   const fail = () => { if (!closed) cancel(); };
   const displayChanged = (_event: unknown, display: Display) => { if (display.id === id) fail(); };
@@ -51,7 +51,9 @@ export function openScopePreview(cancel: () => void, reveal = showInactive): Sco
     window.setIgnoreMouseEvents(true);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
-    window.webContents.on('render-process-gone', fail);
+    window.webContents.on('render-process-gone', (_event, details) => {
+      if (!closed) cancel(new Error(`Scope preview renderer stopped: ${details.reason}`));
+    });
     window.on('hide', fail);
     window.once('closed', () => { detachDisplayListeners(); fail(); });
     screen.on('display-removed', displayChanged);
@@ -67,16 +69,15 @@ export function openScopePreview(cancel: () => void, reveal = showInactive): Sco
         pending = null;
         shown();
       } catch (error) {
-        console.error('PinTask scope preview could not show', error);
-        fail();
+        if (!closed) cancel(new Error('Scope preview could not show', { cause: error }));
       }
     });
-    void window.loadFile(join(__dirname, '..', 'ui', 'pin-scope-preview.html')).then(() => {
+    // The portable packager excludes design mockups named *-preview.html.
+    void window.loadFile(join(__dirname, '..', 'ui', 'pin-scope-picker.html')).then(() => {
       loaded = true;
       send();
     }).catch(error => {
-      if (!closed) console.error('PinTask scope preview could not load', error);
-      fail();
+      if (!closed) cancel(new Error('Scope preview could not load or render', { cause: error }));
     });
   } catch (error) {
     closed = true;
@@ -85,11 +86,11 @@ export function openScopePreview(cancel: () => void, reveal = showInactive): Sco
     throw error;
   }
   return {
-    update(labels, selected, shown) {
+    update(rows, selected, shown) {
       if (closed) return;
       version++;
-      pending = { labels, selected, shown };
-      if (!revealed) window.setBounds(scopePreviewBounds(cursor, area, labels.length));
+      pending = { rows, selected, shown };
+      if (!revealed) window.setBounds(scopePreviewBounds(cursor, area, rows.length));
       send();
     },
     close() {

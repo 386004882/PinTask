@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, rmdirSync, statfsSync,
 } from 'node:fs';
@@ -346,6 +346,12 @@ export class DataLocation {
     active.lease.check();
     assertBinding(active.binding);
     return active.binding.directory.path;
+  }
+
+  checkedActivePinSessionKey(): string {
+    this.checkedActiveDirectory();
+    const { directory, file } = this.active!.binding;
+    return createHash('sha256').update(JSON.stringify([key(directory.path), directory.identity, file])).digest('hex');
   }
 
   canResumeSource(): boolean {

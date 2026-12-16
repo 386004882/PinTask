@@ -84,7 +84,10 @@ test('AC-32 samples only registered scope virtual keys, using the high bit and t
     getNativeWindowHandle: () => Buffer.from([1, 0, 0, 0]), isDestroyed: () => false,
     hookWindowMessage() {},
   }, {
-    register: () => 1,
+    register: (hwnd, id, flags, vk) => {
+      calls.push([hwnd, id, flags, vk]);
+      return 1;
+    },
     unregister: () => 1,
     getAsyncKeyState(key) { calls.push(key); return values.get(key) ?? 0; },
     isInputDesktop: () => desktop,
@@ -93,7 +96,8 @@ test('AC-32 samples only registered scope virtual keys, using the high bit and t
   assert.equal(registrar.scopeKeysDown(binding), null);
   assert.equal(registrar.register(binding, () => {}), true);
   assert.equal(registrar.register('J', () => {}), true);
-  assert.deepEqual(calls, [], 'registering does not read key state');
+  assert.deepEqual(calls.splice(0), [[1n, 0x5000, 0x4007, 0x47], [1n, 0x5001, 0x4000, 0x4a]],
+    'the default and a bare key register with MOD_NOREPEAT without sampling keys');
   values.set(0x47, 1); // low bit alone is not physical down
   values.set(0x4a, -32768); // another binding must not affect scope
   assert.equal(registrar.scopeKeysDown(binding), false);

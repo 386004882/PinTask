@@ -11,19 +11,23 @@ body {
   padding: 8px;
   border: 1px solid #ddd;
   display: grid;
-  grid-template-rows: 24px minmax(0, 1fr) 22px;
+  grid-template-rows: 24px minmax(0, 1fr);
   overflow: hidden;
 }
-h1, p { margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-h1 { font-size: 14px; font-weight: 600; }
-p { color: #666; font-size: 12px; align-self: end; }
+h1 { margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }
 ul { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; }
 li {
   height: 28px;
   padding: 3px 8px;
   border-radius: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
   white-space: nowrap;
+}
+.scope-label {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.scope-count { text-align: right; font-variant-numeric: tabular-nums; }
 li[aria-selected="true"] { color: #fff; background: #222; font-weight: 600; }

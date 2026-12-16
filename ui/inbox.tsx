@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   CompletionRecord, EmptyRecycleResult, PinTaskApi, PlannedTask, Project,
@@ -8,6 +8,8 @@ import type {
 import { TaskEditor, type EditorControls } from './task-editor';
 import { ProjectManager } from './project-manager';
 import { useProjectOrder } from './project-order';
+import { useProjectSplitter } from './project-splitter';
+import { useProjectStrip } from './project-strip';
 import { RecycleConfirm } from './recycle-confirm';
 import { ResourceCheck } from './resource-check';
 import { SettingsPanel } from './settings-panel';
@@ -97,7 +99,7 @@ function TaskRow({ item, indented, selected, locked, onSelect, actions, children
   const lifetime = pinLifetime(pin), visibility = pinVisibility(pin);
   const foldLabel = fold?.expanded ? '收起子任务' : '展开子任务';
   return <li className="task-row" data-capture-id={item.id}
-    data-subtask={indented || undefined} {...actions.parentRegion(item)}
+    data-subtask={indented || undefined} data-group-parent={!!fold || undefined} {...actions.parentRegion(item)}
     data-task-draggable={!actions.disabled || undefined}
     onPointerDown={event => actions.startDrag(event, item)}
     onDragStart={event => event.preventDefault()}
@@ -178,12 +180,20 @@ function Inbox() {
   }, []);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
+  const projectStrip = useProjectStrip();
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (searchOpen) searchInput.current?.focus();
+  }, [searchOpen]);
   const [taskFilters, setTaskFilters] = useState(emptyTaskFilters);
   const taskFiltersRef = useRef(emptyTaskFilters);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsOpenRef = useRef(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
+  const [paneBackSlot, setPaneBackSlot] = useState<HTMLDivElement | null>(null);
   const afterSettings = useRef<TaskNavigation | null>(null);
   const [locateRecycled, setLocateRecycled] = useState<string | null>(null);
   const [locateVersion, setLocateVersion] = useState(0);
@@ -302,6 +312,7 @@ function Inbox() {
   });
   const clearDrag = taskDrag.cancel;
   const taskDragging = !!taskDrag.preview;
+  const splitter = useProjectSplitter(!navOpen || locked || settingsOpen || route !== 'workbench' || taskDragging);
 
   const clearPendingNavigation = useCallback(() => {
     pendingNavigationRef.current = null;
@@ -507,6 +518,8 @@ function Inbox() {
       : !narrow ? null : action.type === 'select' ? 'detail' : 'list';
     if (action.type === 'task-filter') {
       focusDestination.current = document.activeElement?.closest('#queue-filter-panel') ? 'filters' : null;
+    } else if ((action.type === 'view' || action.type === 'project') && document.activeElement?.closest('.project-chips')) {
+      focusDestination.current = null;
     }
     sessionRef.current++;
     setEditorSession(sessionRef.current);
@@ -1329,6 +1342,7 @@ function Inbox() {
         setManagingProjects(false);
         projectRef.current = null; setProjectFilter(null);
         taskFiltersRef.current = emptyTaskFilters; setTaskFilters(emptyTaskFilters);
+        setSearchOpen(false);
         setInbox(null); setToday(null);
         loadedTaskCount.current = 0;
         setProjects([]); setProjectsReady(false);
@@ -1413,6 +1427,12 @@ function Inbox() {
   const detailLifetime = pinLifetime(detailPin), detailVisibility = pinVisibility(detailPin);
   const navLabel = navOpen ? '收起工作区' : '展开工作区';
   const filterCount = Number(taskFiltersRef.current.highOnly) + Number(taskFiltersRef.current.waitingOnly);
+  const searchActive = !!taskFiltersRef.current.text.trim();
+  const searchLabel = taskFiltersRef.current.text.trim();
+  function closeSearch() {
+    setSearchOpen(false);
+    searchButton.current?.focus();
+  }
   const duplicate = captureNotice?.duplicate;
   const groups: { key: 'due' | 'followUp' | 'focus'; title: string; empty: string }[] = [
     { key: 'due', title: '逾期／今日到期', empty: '没有逾期或今日到期的未完成任务。' },
@@ -1459,21 +1479,20 @@ function Inbox() {
       <span>{dragAction}</span>
     </div>}
     <header className="app-header" data-settings={settingsOpen} data-window-chrome={mainMaximized !== null || undefined}>
+      <div className="pane-back-slot" ref={setPaneBackSlot} />
       <div className="identity">
         <strong className="brand">PinTask</strong>
       </div>
       <div className="actions header-tools">
       {!settingsOpen && route === 'workbench' && <>
-        <button id="new-text-task" className="primary icon-button" type="button" title="新建任务 · Ctrl+N" aria-label="新建任务"
-          disabled={locked || !canCreate || creating} onClick={() => navigate({ type: 'new' })}><Icon name="add" /></button>
-        <button id="open-settings" className="icon-button flat" type="button" ref={settingsButton} disabled={editorLocked}
-          aria-label="设置" title="设置" onClick={() => {
-          void window.pinTask.requestSettings().catch(() => setOperationError('无法打开设置，请重试。'));
-        }}><Icon name="settings" /></button>
-        <button id="view-dashboard" ref={dashboardButton} className="icon-button flat" type="button"
-          title="任务仪表盘" aria-label="任务仪表盘" disabled={locked} onClick={() => navigate({ type: 'dashboard' })}>
-          <Icon name="dashboard" />
-        </button>
+         <button id="view-dashboard" ref={dashboardButton} className="icon-button flat" type="button"
+           title="任务仪表盘" aria-label="任务仪表盘" disabled={locked} onClick={() => navigate({ type: 'dashboard' })}>
+           <Icon name="dashboard" />
+         </button>
+         <button id="open-settings" className="icon-button flat" type="button" ref={settingsButton} disabled={editorLocked}
+           aria-label="设置" title="设置" onClick={() => {
+           void window.pinTask.requestSettings().catch(() => setOperationError('无法打开设置，请重试。'));
+         }}><Icon name="settings" /></button>
       </>}
       {!settingsOpen && route === 'dashboard-editor' && <button id="back-to-dashboard" type="button" className="flat"
         disabled={locked} onClick={() => navigate({ type: 'dashboard-back' })}>← 返回仪表盘</button>}
@@ -1513,11 +1532,13 @@ function Inbox() {
     </div>}
     </div>
     {route === 'dashboard' && !settingsOpen && <div className="dashboard-page">
-      <Dashboard projects={projects} onOpenTask={openDashboardTask}
+      <Dashboard projects={projects} onOpenTask={openDashboardTask} backSlot={paneBackSlot}
         onBack={() => { if (!locked) navigate({ type: 'dashboard-back' }); }} />
     </div>}
     <main className="workspace" hidden={settingsOpen || route === 'dashboard'} data-dashboard-editor={route === 'dashboard-editor' || undefined}
-      data-detail={detailOpen} data-nav={navOpen} aria-busy={!!pendingOperation}>
+      data-detail={detailOpen} data-nav={navOpen} data-resizing-projects={splitter.dragging || undefined}
+      style={splitter.preferredWidth === null ? undefined
+        : { '--project-width': `${splitter.preferredWidth}px` } as CSSProperties} aria-busy={!!pendingOperation}>
       <nav className="workspace-nav" id="workspace-nav" aria-label="工作区与项目">
         <div className="nav-group">
           <h2>工作区</h2>
@@ -1554,9 +1575,11 @@ function Inbox() {
           }}>重试项目</button></div>}
         </div>
       </nav>
+       {navOpen && route === 'workbench' && <div className="project-splitter" {...splitter.handle} />}
        <div className="list-column">
        <section ref={listPane} className="inbox-pane" aria-labelledby="inbox-heading">
-        <div className="queue-heading" data-today={view === 'today' || undefined}>
+        <div className="queue-navigation">
+        <div className="queue-heading">
           <div className="queue-title">
             <h1 id="inbox-heading" tabIndex={-1}>{view === 'all' ? projectName ?? viewNames.all : viewNames[view]}</h1>
             <span id="inbox-count">{view === 'today' ? today ? `${today.due.length + today.followUp.length + today.focus.length} 处展示` : '读取中' :
@@ -1568,10 +1591,15 @@ function Inbox() {
           </div>
            {view === 'today' && <p className="muted">跨所有项目 · {today?.date ?? clockDate}</p>}
          </div>
-           {(view === 'all' || taskDragging) && <div className="project-destinations" data-drag-only={view !== 'all' || undefined}>
-            <div className="project-chips" role="group" aria-label="项目筛选与任务移动">
-             {view === 'all' && <button className="project-chip" type="button" aria-pressed={projectFilter === null} disabled={locked}
-               onClick={() => { if (projectFilter !== null) navigate({ type: 'project', projectId: null }); }}>{viewNames.all}</button>}
+           <div className="project-destinations">
+            <div ref={projectStrip} className="project-chips" role="group" aria-label="项目筛选与任务移动">
+             <button id="filter-all" className="project-chip" type="button"
+               aria-pressed={view === 'all' && projectFilter === null} disabled={locked}
+               onClick={() => { if (view !== 'all' || projectFilter !== null) navigate({ type: 'project', projectId: null }); }}>
+               {viewNames.all}
+             </button>
+             <button id="filter-today" className="project-chip" type="button" aria-pressed={view === 'today'} disabled={locked}
+               onClick={() => { if (view !== 'today') navigate({ type: 'view', view: 'today' }); }}>{viewNames.today}</button>
              {projectsReady && projectTargets.map(option => {
                const id = option.target.projectId ?? '';
                return <button className="project-chip" key={option.key} type="button" title={option.label}
@@ -1582,27 +1610,39 @@ function Inbox() {
                </button>;
              })}
            </div>
-          </div>}
-         {view !== 'today' && <form className="queue-filters" noValidate onSubmit={event => {
+          </div>
+         </div>
+          {view !== 'today' && <form className="queue-filters" noValidate onSubmit={event => {
           event.preventDefault();
           if (locked) return;
           navigate({ type: 'task-filter', filters: taskFilters });
         }}>
-          <div className="search-row">
-            <div className="search-field">
-              <button type="submit" className="icon-button flat" id="search-tasks"
-                aria-label="搜索" title="搜索 · Enter" disabled={locked}><Icon name="search" /></button>
-              <input id="task-search" type="search" maxLength={500} disabled={locked}
-                aria-label="搜索标题或备注" placeholder="搜索标题或备注"
-                value={taskFilters.text} onChange={event => {
-                  const text = event.target.value;
-                  setTaskFilters(current => ({ ...current, text }));
-                }} />
-            </div>
-            <button type="button" className="filter-button flat" ref={filterToggle} aria-expanded={filtersOpen} aria-controls="queue-filter-panel"
-              onClick={() => setFiltersOpen(open => !open)} disabled={locked}><Icon name="filter" />筛选
-              {filterCount > 0 && <span className="filter-count">{filterCount}</span>}
-            </button>
+           <div className="queue-filter-tools" role="group" aria-label="任务搜索与筛选">
+             <button type="button" className="icon-button flat search-toggle" id="toggle-task-search" ref={searchButton}
+               aria-expanded={searchOpen} aria-controls="task-search-field" data-search-active={searchActive || undefined}
+               aria-label={`${searchOpen ? '收起搜索' : '搜索任务'}${searchActive ? `，当前关键词：${searchLabel}` : ''}`}
+               title={searchActive ? `当前搜索：${searchLabel}` : searchOpen ? '收起搜索' : '搜索任务'} disabled={locked}
+               onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true); }}><Icon name="search" /></button>
+             <div className="search-field" id="task-search-field" hidden={!searchOpen} onKeyDown={event => {
+               if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                 event.preventDefault();
+                 closeSearch();
+               }
+             }}>
+               <input id="task-search" type="search" maxLength={500} disabled={locked}
+                 aria-label="搜索标题或备注" placeholder="搜索标题或备注" ref={searchInput}
+                 value={taskFilters.text} onChange={event => {
+                   const text = event.target.value;
+                   setTaskFilters(current => ({ ...current, text }));
+                 }} />
+               <button type="submit" className="icon-button flat" id="search-tasks"
+                 aria-label="搜索" title="搜索 · Enter" disabled={locked}><Icon name="search" /></button>
+             </div>
+             <button type="button" className="filter-button flat" ref={filterToggle} aria-expanded={filtersOpen} aria-controls="queue-filter-panel"
+               aria-label={filterCount > 0 ? `筛选，已应用 ${filterCount} 项` : '筛选'} title="筛选"
+               onClick={() => setFiltersOpen(open => !open)} disabled={locked}><Icon name="filter" /><span className="filter-label">筛选</span>
+               {filterCount > 0 && <span className="filter-count">{filterCount}</span>}
+             </button>
            </div>
            <div className="filter-panel" id="queue-filter-panel" hidden={!filtersOpen}>
             <div className="task-filter-options">
@@ -1670,8 +1710,12 @@ function Inbox() {
           </TaskEditor> : <div className="detail-scroll"><div className="detail-inner">
             {detailIntro}{detailContents}
           </div></div>}
-      </section>
-    </main>
+       </section>
+       {route === 'workbench' && <div className="create-dock">
+         <button id="new-text-task" className="primary icon-button" type="button" title="新建任务 · Ctrl+N" aria-label="新建任务"
+           disabled={locked || !canCreate || creating} onClick={() => navigate({ type: 'new' })}><Icon name="add" /></button>
+       </div>}
+     </main>
      {!settingsOpen && confirmRecycle && task?.id === confirmRecycle.taskId && <RecycleConfirm
        title={taskLabel(task)} onCancel={() => setConfirmRecycle(null)} onConfirm={() => {
          setConfirmRecycle(null);
@@ -1745,6 +1789,7 @@ function Inbox() {
       </Toast>}
     </aside></ToastVisibility>
     {settingsOpen && <SettingsPanel locked={locked} onClose={closeSettings} onDensity={setDensity} onNotice={setOperationMessage}
+      backSlot={paneBackSlot}
       dataRequest={locateRecycled === null ? null : locateVersion}
       globalTools={<>
       <section aria-labelledby="help-heading">
